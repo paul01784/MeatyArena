@@ -6,6 +6,7 @@
 #include "../Fuser/PlayerDrawing.h"
 #include "../Players/TeamColours.h"
 #include "../SDK/Offsets.h"
+#include "../SDK/RuntimeResolver.h"
 #include "IconsFontAwesome7.h"
 #include "DisplayMonitors.h"
 
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cfloat>
+#include <filesystem>
 #include <sstream>
 
 namespace
@@ -155,10 +157,16 @@ MainWindow::MainWindow(AppConfig& config, ConfigStore& configStore, MemoryClient
 void MainWindow::Render()
 {
     const MemoryStatus status = memory_.GetStatus();
+    if (status.state == MemoryConnectionState::Disconnected || status.state == MemoryConnectionState::Connecting ||
+        status.state == MemoryConnectionState::WaitingForProcess || status.state == MemoryConnectionState::Failed)
+        automaticOffsetUpdateAttempted_ = false;
     const bool wasInRaid = status.state == MemoryConnectionState::Connected && worldSource_.InRaid();
     const bool highRefreshFuser = fuser_.IsRunning() && wasInRaid;
 
-    players_.SetSource(&worldSource_);
+    if (status.state == MemoryConnectionState::Resolving)
+        players_.Stop();
+    else
+        players_.SetSource(&worldSource_);
     players_.Tick(highRefreshFuser ? (std::min)(config_.players.pollIntervalMs, 8) : config_.players.pollIntervalMs);
     const auto now = std::chrono::steady_clock::now();
     const bool inRaid = status.state == MemoryConnectionState::Connected && worldSource_.InRaid();
@@ -231,6 +239,30 @@ void MainWindow::Render()
 
     if (fuser_.IsRunning())
         RenderFuserOutput();
+
+    if (status.state == MemoryConnectionState::Connected && inRaid && !automaticOffsetUpdateAttempted_)
+    {
+        std::error_code fileError;
+        const bool savedOffsetsExist = std::filesystem::exists(RuntimeResolver::OffsetFilePath(), fileError);
+        if (!savedOffsetsExist && !fileError)
+        {
+            const auto snapshots = players_.GetPlayers();
+            const bool remoteEntityReady = std::any_of(snapshots.begin(), snapshots.end(), [](const PlayerSnapshot& player)
+            {
+                return player.active && !player.local;
+            });
+            if (remoteEntityReady)
+            {
+                automaticOffsetUpdateAttempted_ = true;
+                players_.Stop();
+                camera_.Invalidate();
+                if (memory_.UpdateOffsetsAsync())
+                    Log::Write("Resolver: arena-offsets.json is missing; active match and remote entities detected, starting one automatic offset update.");
+                else
+                    Log::Write("Resolver: automatic offset update could not start; use Update Offsets to retry.");
+            }
+        }
+    }
     ImGui::PopFont();
 }
 
@@ -271,6 +303,7 @@ void MainWindow::RenderRightMenu()
         Panel panel;
     };
     const Item items[] = {{ICON_FA_GEARS, "Settings / Connect", Panel::Settings},
+                          {ICON_FA_ARROWS_ROTATE, "Update Offsets", Panel::Offsets},
                           {ICON_FA_TV, "Fuser", Panel::Fuser},
                           {ICON_FA_COMPUTER_MOUSE, "MAKCU / Ferrum", Panel::Devices},
                           {ICON_FA_BUG, "Live diagnostics", Panel::Debug}};
@@ -299,12 +332,13 @@ void MainWindow::RenderPanel()
         return;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     const char* title = activePanel_ == Panel::Settings ? "Settings"
+                        : activePanel_ == Panel::Offsets ? "Offset Update"
                         : activePanel_ == Panel::Fuser  ? "Fuser"
                         : activePanel_ == Panel::Debug  ? "Debug / Diagnostics"
                                                         : "MAKCU / Ferrum";
     const bool debugPanel = activePanel_ == Panel::Debug;
-    const float width = debugPanel ? 720.0f : activePanel_ == Panel::Devices ? 760.0f : activePanel_ == Panel::Fuser ? 540.0f : 470.0f;
-    const float height = debugPanel ? 650.0f : activePanel_ == Panel::Devices ? 620.0f : activePanel_ == Panel::Fuser ? 500.0f : 390.0f;
+    const float width = debugPanel ? 720.0f : activePanel_ == Panel::Devices ? 760.0f : activePanel_ == Panel::Fuser || activePanel_ == Panel::Offsets ? 540.0f : 470.0f;
+    const float height = debugPanel ? 650.0f : activePanel_ == Panel::Devices ? 620.0f : activePanel_ == Panel::Fuser ? 500.0f : activePanel_ == Panel::Offsets ? 410.0f : 390.0f;
     if (debugPanel)
     {
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - 72.0f, viewport->WorkPos.y + 68.0f), ImGuiCond_Appearing);
@@ -312,7 +346,7 @@ void MainWindow::RenderPanel()
     }
     else
     {
-        const float menuY = activePanel_ == Panel::Settings ? 12.0f : activePanel_ == Panel::Fuser ? 60.0f : 108.0f;
+        const float menuY = activePanel_ == Panel::Settings ? 12.0f : activePanel_ == Panel::Offsets ? 60.0f : activePanel_ == Panel::Fuser ? 108.0f : 156.0f;
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - 60.0f, viewport->WorkPos.y + menuY), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
     }
@@ -324,6 +358,9 @@ void MainWindow::RenderPanel()
         {
         case Panel::Settings:
             RenderConnectionTab();
+            break;
+        case Panel::Offsets:
+            RenderOffsetsTab();
             break;
         case Panel::Fuser:
             RenderFuserTab();
@@ -379,6 +416,30 @@ void MainWindow::RenderConnectionTab()
         SaveConfig();
     if (!configMessage_.empty())
         ImGui::TextDisabled("%s", configMessage_.c_str());
+}
+
+void MainWindow::RenderOffsetsTab()
+{
+    const MemoryStatus status = memory_.GetStatus();
+    SectionTitle("Saved offsets", "Connecting loads the saved file; updates are run manually.");
+    ImGui::TextWrapped("File: %s", RuntimeResolver::OffsetFilePath().c_str());
+    ImGui::Text("TypeInfoTable RVA: 0x%llX", static_cast<unsigned long long>(ArenaOffsets::Special::TypeInfoTableRva));
+    ImGui::Text("Unity version: %s", UnityOffsets::Version.empty() ? "not saved" : UnityOffsets::Version.c_str());
+    ImGui::Text("Unity transform layout: %s", UnityOffsets::NativeLayoutValidated ? "validated" : "not validated");
+    ImGui::Text("Parent indices offset: 0x%X", UnityOffsets::TransformHierarchy::Indices);
+    ImGui::Spacing();
+    SectionTitle("Update", "Run inside an active match with remote players spawned.");
+    ImGui::TextWrapped("The resolver samples live player bone Transform instances, validates the native hierarchy layout, and saves it to arena-offsets.json.");
+    ImGui::BeginDisabled(status.state != MemoryConnectionState::Connected);
+    if (ImGui::Button("Update Offsets", ImVec2(175.0f, 34.0f)))
+    {
+        players_.Stop();
+        camera_.Invalidate();
+        memory_.UpdateOffsetsAsync();
+    }
+    ImGui::EndDisabled();
+    if (!status.message.empty())
+        ImGui::TextWrapped("Status: %s", status.message.c_str());
 }
 
 void MainWindow::RenderWaitingStatus(const MemoryStatus& status)

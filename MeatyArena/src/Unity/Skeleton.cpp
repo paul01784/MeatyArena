@@ -34,9 +34,10 @@ namespace
         bool hasCachedWorldPosition;
     };
 
-    constexpr std::array<TransformLayout, 2> TransformLayouts = {{
-        {0x58, 0x60, 0x50, 0xA0, true},  // Arena Unity 6000.3 layout
-        {0x70, 0x78, 0x68, 0x40, false}, // alternate Unity native layout
+    constexpr std::array<TransformLayout, 3> TransformLayouts = {{
+        {0x38, 0x40, 0x68, 0x10, true},  
+        {0x58, 0x60, 0x50, 0xA0, true},  
+        {0x70, 0x78, 0x68, 0x40, false}, 
     }};
 
     std::mutex DiscoveredLayoutMutex;
@@ -184,6 +185,17 @@ namespace
 bool Unity::ResolveTransformAccess(const MemoryClient& memory, std::uint64_t candidate, TransformAccessInfo& result)
 {
     result = {};
+    if (UnityOffsets::NativeLayoutValidated)
+    {
+        const TransformLayout resolved{UnityOffsets::TransformAccess::Hierarchy,
+                                       UnityOffsets::TransformAccess::Index,
+                                       UnityOffsets::TransformHierarchy::Vertices,
+                                       UnityOffsets::TransformHierarchy::Indices,
+                                       UnityOffsets::TransformHierarchy::WorldPosition != 0};
+        if (TryLayout(memory, candidate, resolved, result))
+            return true;
+    }
+
     std::optional<TransformLayout> cached;
     {
         std::lock_guard lock(DiscoveredLayoutMutex);

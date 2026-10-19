@@ -1,5 +1,6 @@
 #include "MemoryClient.h"
 #include "../SDK/RuntimeResolver.h"
+#include "../SDK/Offsets.h"
 #include "../SDK/TargetProfile.h"
 #include "../Unity/Types.h"
 #include "../Core/Logging/Log.h"
@@ -75,6 +76,54 @@ void MemoryClient::ConnectAsync(ConnectionConfig config)
     state_.store(MemoryConnectionState::Connecting, std::memory_order_release);
     SetMessage("Initialising PCLeech/MemProcFS...");
     connectThread_ = std::thread(&MemoryClient::ConnectWorker, this, std::move(config));
+}
+
+bool MemoryClient::UpdateOffsetsAsync()
+{
+    if (state_.load(std::memory_order_acquire) != MemoryConnectionState::Connected)
+        return false;
+    if (connectThread_.joinable())
+        connectThread_.join();
+    state_.store(MemoryConnectionState::Resolving, std::memory_order_release);
+    SetMessage("Scanning IL2CPP and Arena Unity offsets...");
+    connectThread_ = std::thread(&MemoryClient::OffsetUpdateWorker, this);
+    return true;
+}
+
+void MemoryClient::OffsetUpdateWorker()
+{
+    std::string error;
+    const auto progress = [this](const int current, const int total, const std::string_view stage)
+    {
+        SetMessage("Resolver " + std::to_string(current) + " of " + std::to_string(total) + ": " + std::string(stage));
+    };
+    const bool resolved = RuntimeResolver::Initialize(*this, error, progress);
+    if (resolved)
+        SetMessage("Resolver 6 of 6: saving arena-offsets.json");
+    if (resolved && !RuntimeResolver::SaveOffsets(*this, error))
+        Log::Write("Resolver: offset scan succeeded but saving failed: " + error);
+    if (cancel_.load(std::memory_order_acquire))
+        return;
+    if (resolved)
+    {
+        state_.store(MemoryConnectionState::Connected, std::memory_order_release);
+        SetMessage(error.empty() ? "Offset update saved. Connected read-only." : "Offset update applied, but file save failed: " + error);
+    }
+    else
+    {
+        std::string restoreError;
+        if (!RuntimeResolver::LoadSavedOffsets(*this, restoreError))
+        {
+            ArenaOffsets::Special::TypeInfoTableRva = 0;
+            ArenaOffsets::Special::GamePlayerOwnerTypeIndex = 0;
+            UnityOffsets::RuntimeValidated = false;
+            UnityOffsets::NativeLayoutValidated = false;
+            UnityOffsets::Version.clear();
+        }
+        state_.store(MemoryConnectionState::Connected, std::memory_order_release);
+        SetMessage("Offset update failed: " + error);
+        Log::Write("Resolver: manual offset update failed: " + error);
+    }
 }
 
 void MemoryClient::Disconnect()
@@ -774,13 +823,17 @@ void MemoryClient::ConnectWorker(ConnectionConfig config)
     api_.memFree(module);
 
     state_.store(MemoryConnectionState::Resolving, std::memory_order_release);
-    SetMessage("Resolving live IL2CPP and Unity offsets...");
+    SetMessage("Loading saved Arena offsets...");
     std::string resolverError;
-    if (!RuntimeResolver::Initialize(*this, resolverError))
+    const bool savedOffsetsReady = RuntimeResolver::LoadSavedOffsets(*this, resolverError);
+    if (!savedOffsetsReady)
     {
-        state_.store(MemoryConnectionState::Failed, std::memory_order_release);
-        SetMessage("Runtime resolution failed: " + resolverError);
-        return;
+        ArenaOffsets::Special::TypeInfoTableRva = 0;
+        ArenaOffsets::Special::GamePlayerOwnerTypeIndex = 0;
+        UnityOffsets::RuntimeValidated = false;
+        UnityOffsets::NativeLayoutValidated = false;
+        UnityOffsets::Version.clear();
+        Log::Write("Resolver: " + resolverError);
     }
     std::string keyboardError;
     bool keyboardReady = false;
@@ -807,7 +860,8 @@ void MemoryClient::ConnectWorker(ConnectionConfig config)
     else
         Log::Write("Input: " + keyboardError);
     state_.store(MemoryConnectionState::Connected, std::memory_order_release);
-    SetMessage(std::string("Connected read-only to ") + TargetProfile::ProcessName);
+    SetMessage(savedOffsetsReady ? std::string("Connected read-only to ") + TargetProfile::ProcessName + " (saved offsets)"
+                                 : std::string("Connected; ") + resolverError);
 }
 
 void MemoryClient::CloseHandleLocked()

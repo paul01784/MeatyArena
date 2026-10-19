@@ -57,6 +57,7 @@ public:
     MemoryClient& operator=(const MemoryClient&) = delete;
 
     void ConnectAsync(ConnectionConfig config);
+    bool UpdateOffsetsAsync();
     void Disconnect();
     MemoryStatus GetStatus() const;
 
@@ -111,6 +112,7 @@ private:
     };
 
     void ConnectWorker(ConnectionConfig config);
+    void OffsetUpdateWorker();
     bool LoadApiLocked();
     void UnloadApiLocked();
     void CloseHandleLocked();

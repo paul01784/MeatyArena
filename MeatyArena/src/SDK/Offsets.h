@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 
 // ============================================================================
@@ -84,15 +85,15 @@ namespace UnityOffsets
     } // namespace ManagedArray
     namespace TransformAccess
     {
-        inline constexpr std::uint32_t Hierarchy = 0x58;
-        inline constexpr std::uint32_t Index = 0x60;
+        inline std::uint32_t Hierarchy = 0x38;
+        inline std::uint32_t Index = 0x40;
     } // namespace TransformAccess
     namespace TransformHierarchy
     {
-        inline constexpr std::uint32_t Vertices = 0x50;
-        inline constexpr std::uint32_t Indices = 0xA0;
-        inline constexpr std::uint32_t WorldPosition = 0xB0;
-        inline constexpr std::uint32_t WorldRotation = 0xC0;
+        inline std::uint32_t Vertices = 0x68;
+        inline std::uint32_t Indices = 0x10;
+        inline std::uint32_t WorldPosition = 0xA0;
+        inline std::uint32_t WorldRotation = 0xB0;
     } // namespace TransformHierarchy
 } // namespace UnityOffsets
 
@@ -145,7 +146,7 @@ namespace ArenaOffsets
     }
     namespace ItemTemplate
     {
-        inline std::uint32_t Id = 0x110;
+        inline std::uint32_t Id = 0x118;
     }
     namespace ObservedMovementController
     {
@@ -161,20 +162,20 @@ namespace ArenaOffsets
     }
     namespace Player
     {
-        inline std::uint32_t GameWorld = 0x640;
-        inline std::uint32_t MovementContext = 0x70;
-        inline std::uint32_t PlayerLookRaycastTransform = 0xA88;
-        inline std::uint32_t InventoryController = 0x9E0;
+        inline std::uint32_t GameWorld = 0x650;
+        inline std::uint32_t MovementContext = 0x80;
+        inline std::uint32_t PlayerLookRaycastTransform = 0xAA8;
+        inline std::uint32_t InventoryController = 0xA00;
     } 
     namespace FirearmController
     {
-        inline std::uint32_t Firearms = 0xD0;
-        inline std::uint32_t GunBaseTransform = 0x148;
-        inline std::uint32_t Fireport = 0x150;
+        inline std::uint32_t Firearms = 0xE0;
+        inline std::uint32_t GunBaseTransform = 0x158;
+        inline std::uint32_t Fireport = 0x160;
     }
     namespace Firearms
     {
-        inline std::uint32_t Fireport = 0xD8;
+        inline std::uint32_t Fireport = 0xD0;
     }
     namespace BifacialTransform
     {
@@ -182,7 +183,7 @@ namespace ArenaOffsets
     }
     namespace PlayerBones
     {
-        inline std::uint32_t Fireport = 0x1D0;
+        inline std::uint32_t Fireport = 0x1E0;
     }
     namespace ProceduralWeaponAnimation
     {
@@ -208,7 +209,7 @@ namespace ArenaOffsets
     {
         inline std::uint32_t OpticCameraManager = 0x10;
         inline std::uint32_t Camera = 0x68;
-        inline std::uint32_t GetInstanceRva = 0x1BCA160;
+        inline std::uint32_t GetInstanceRva = 0x1DDC7F0;
     } 
     namespace OpticCameraManager
     {
@@ -218,13 +219,58 @@ namespace ArenaOffsets
 
 namespace UnityOffsets
 {
-    inline std::uint32_t AllCamerasRva = 0x19F3080;
+    inline std::string Version = "2018.3.0a1";
+    inline std::uint32_t AllCamerasRva = 0x1DA30C0;
+    inline std::uint32_t GameObjectManagerRva = 0x1DF0B70;
+    inline bool RuntimeValidated = false;
+    inline bool NativeLayoutValidated = false;
+    namespace AllCameras
+    {
+        inline std::uint32_t Items = 0x0;
+        inline std::uint32_t Count = 0x8;
+        inline std::uint32_t Capacity = 0x0;
+    }
     namespace Camera
     {
-        inline std::uint32_t ViewMatrix = 0x88;
-        inline std::uint32_t Fov = 0x188;
-        inline std::uint32_t AspectRatio = 0x4F8;
+        inline std::uint32_t ViewMatrix = 0x80;
+        inline std::uint32_t Fov = 0x180;
+        inline std::uint32_t AspectRatio = 0x4F0;
     } 
+
+    namespace GameObjectManager
+    {
+        inline std::uint32_t LastActiveNode = 0x18;
+        inline std::uint32_t ActiveNodes = 0x20;
+    }
+    namespace LinkedListNode
+    {
+        inline std::uint32_t Previous = 0;
+        inline std::uint32_t Next = 0x8;
+        inline std::uint32_t ThisObject = 0x10;
+    }
+    namespace GameObject
+    {
+        inline std::uint32_t ObjectClass = 0;
+        inline std::uint32_t Components = 0;
+        inline std::uint32_t Name = 0x60;
+    }
+    namespace Component
+    {
+        inline std::uint32_t ObjectClass = 0;
+        inline std::uint32_t GameObject = 0;
+    }
+    namespace ComponentArray
+    {
+        inline std::uint32_t Size = 0;
+        inline std::uint32_t Capacity = 0;
+        inline std::uint32_t EntryComponent = 0;
+        inline std::uint32_t EntryStride = 0;
+    }
+    namespace Transform
+    {
+        inline std::uint32_t ManagedNativePointer = 0x10;
+        inline std::uint32_t ObjectClassInternal = 0x10;
+    }
 } // namespace UnityOffsets
 
 // ============================================================================
@@ -234,14 +280,14 @@ namespace ArenaOffsets
 {
     namespace Special
     {
-        inline std::uint64_t TypeInfoTableRva = 0;
-        inline std::uint32_t GamePlayerOwnerTypeIndex = 0;
+        inline std::uint64_t TypeInfoTableRva = 0x8DB1F70;
+        inline std::uint32_t GamePlayerOwnerTypeIndex = 0x377B;
     }
     namespace Player
     {
-        inline std::uint32_t ProceduralWeaponAnimation = 0;
-        inline std::uint32_t HandsController = 0;
-        inline std::uint32_t PlayerBones = 0;
+        inline std::uint32_t ProceduralWeaponAnimation = 0x380;
+        inline std::uint32_t HandsController = 0xA08;
+        inline std::uint32_t PlayerBones = 0xAD8;
     }
     namespace CameraManager
     {
@@ -253,5 +299,5 @@ namespace UnityOffsets
 {
     // Discovered by the AllCameras fallback
     inline std::uint32_t GoObjectClass = 0;
-    inline std::uint32_t GoName = 0;
+    inline std::uint32_t GoName = 0x60;
 } // namespace UnityOffsets

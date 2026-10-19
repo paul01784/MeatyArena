@@ -16,6 +16,7 @@
     <ClCompile Include="src\Core\Aim\FireportTracker.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Core\Logging\Log.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Memory\MemoryClient.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\SDK\ArenaUnityResolver.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\SDK\RuntimeResolver.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\GameWorld\WorldSource.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\Players\PlayerService.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -53,6 +54,7 @@
     <ClInclude Include="src\Players\PlayerService.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Players\TeamColours.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\SDK\Offsets.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="src\SDK\ArenaUnityResolver.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\SDK\TargetProfile.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\SDK\RuntimeResolver.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\Unity\Types.h"><Filter>Header Files</Filter></ClInclude>

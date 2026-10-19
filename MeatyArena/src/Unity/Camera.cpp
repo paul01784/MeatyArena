@@ -40,16 +40,27 @@ namespace
             return false;
 
         constexpr float kMaximumNormalizedDot = 0.2f;
-        return std::fabs(Dot(right, up) / (rightLength * upLength)) < kMaximumNormalizedDot &&
+        return std::fabs(matrix.m[0][3]) <= 0.001f && std::fabs(matrix.m[1][3]) <= 0.001f &&
+               std::fabs(matrix.m[2][3]) <= 0.001f && std::fabs(matrix.m[3][3] - 1.0f) <= 0.001f &&
+               std::fabs(Dot(right, up) / (rightLength * upLength)) < kMaximumNormalizedDot &&
                std::fabs(Dot(right, forward) / (rightLength * forwardLength)) < kMaximumNormalizedDot &&
                std::fabs(Dot(up, forward) / (upLength * forwardLength)) < kMaximumNormalizedDot;
+    }
+
+    bool ReadViewMatrix(const MemoryClient& memory, std::uint64_t camera, Unity::Matrix4x4& matrix)
+    {
+        const auto configured = UnityOffsets::Camera::ViewMatrix;
+        if (memory.TryRead(camera + configured, matrix, true) && ValidViewMatrix(matrix))
+            return true;
+
+        return configured != 0x80 && memory.TryRead(camera + 0x80, matrix, true) && ValidViewMatrix(matrix);
     }
 
     bool ValidCamera(const MemoryClient& memory, std::uint64_t camera)
     {
         Unity::Matrix4x4 matrix{};
         float fov = 0.0f, aspect = 0.0f;
-        return Unity::IsValidAddress(camera) && memory.TryRead(camera + UnityOffsets::Camera::ViewMatrix, matrix, true) &&
+        return Unity::IsValidAddress(camera) && ReadViewMatrix(memory, camera, matrix) &&
                memory.TryRead(camera + UnityOffsets::Camera::Fov, fov, true) && memory.TryRead(camera + UnityOffsets::Camera::AspectRatio, aspect, true) && std::isfinite(fov) &&
                fov >= 1.0f && fov < 180.0f && std::isfinite(aspect) && aspect > 0.0f && ValidViewMatrix(matrix);
     }
@@ -317,7 +328,7 @@ bool Unity::Camera::Tick(std::string& error)
         return false;
 
     Matrix4x4 raw{};
-    if (!memory_.TryRead(address_ + UnityOffsets::Camera::ViewMatrix, raw, true) || !memory_.TryRead(address_ + UnityOffsets::Camera::Fov, fov_, true) ||
+    if (!ReadViewMatrix(memory_, address_, raw) || !memory_.TryRead(address_ + UnityOffsets::Camera::Fov, fov_, true) ||
         !memory_.TryRead(address_ + UnityOffsets::Camera::AspectRatio, aspect_, true) || !std::isfinite(fov_) || fov_ < 1.0f || fov_ >= 180.0f || !std::isfinite(aspect_) ||
         aspect_ <= 0.0f || !ValidViewMatrix(raw))
     {

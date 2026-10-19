@@ -99,6 +99,7 @@
     <ClCompile Include="src\Core\Aim\FireportTracker.cpp" />
     <ClCompile Include="src\Core\Logging\Log.cpp" />
     <ClCompile Include="src\Memory\MemoryClient.cpp" />
+    <ClCompile Include="src\SDK\ArenaUnityResolver.cpp" />
     <ClCompile Include="src\SDK\RuntimeResolver.cpp" />
     <ClCompile Include="src\GameWorld\WorldSource.cpp" />
     <ClCompile Include="src\Players\PlayerService.cpp" />
@@ -138,6 +139,7 @@
     <ClInclude Include="src\Players\TeamColours.h" />
     <ClInclude Include="src\Players\PlayerService.h" />
     <ClInclude Include="src\SDK\Offsets.h" />
+    <ClInclude Include="src\SDK\ArenaUnityResolver.h" />
     <ClInclude Include="src\SDK\TargetProfile.h" />
     <ClInclude Include="src\SDK\RuntimeResolver.h" />
     <ClInclude Include="src\Unity\Types.h" />

@@ -42,6 +42,7 @@ private:
     {
         None,
         Settings,
+        Offsets,
         Fuser,
         Devices,
         Debug
@@ -55,6 +56,7 @@ private:
     void RenderRightMenu();
     void RenderPanel();
     void RenderConnectionTab();
+    void RenderOffsetsTab();
     void RenderPlayersTab();
     void RenderWaitingStatus(const MemoryStatus& status);
     void RenderFuserTab();
@@ -77,6 +79,7 @@ private:
     std::chrono::steady_clock::time_point nextCameraPoll_{};
     std::uint64_t lastLocalPlayerAddress_ = 0;
     bool lastInRaid_ = false;
+    bool automaticOffsetUpdateAttempted_ = false;
     std::vector<std::string> serialPorts_;
     std::string configMessage_;
     Panel activePanel_ = Panel::None;
