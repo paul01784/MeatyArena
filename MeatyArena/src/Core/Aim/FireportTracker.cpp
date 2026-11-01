@@ -95,6 +95,7 @@ void FireportTracker::Clear(FireportState state)
     handsController_ = 0;
     origin_ = {};
     forward_ = {};
+    endpoint_ = {};
     aimReference_ = {};
     nextRefresh_ = {};
     ClearTransform();
@@ -202,6 +203,7 @@ void FireportTracker::Update(const MemoryClient& memory, const Unity::Camera& ca
 {
     origin_ = {};
     forward_ = {};
+    endpoint_ = {};
     aimReference_ = {};
     if (!Unity::IsValidAddress(localPlayer))
     {
@@ -261,8 +263,8 @@ void FireportTracker::Update(const MemoryClient& memory, const Unity::Camera& ca
         return;
     }
     forward_ = forward_ * (1.0f / std::sqrt(lengthSquared));
-    const Unity::Vector3 endpoint = origin_ + forward_ * ProjectionDistance;
-    if (!camera.WorldToScreen(endpoint, aimReference_, width, height) || !OnScreen(aimReference_, width, height))
+    endpoint_ = origin_ + forward_ * ProjectionDistance;
+    if (!camera.WorldToScreen(endpoint_, aimReference_, width, height) || !OnScreen(aimReference_, width, height))
     {
         state_ = FireportState::ProjectionUnavailable;
         return;

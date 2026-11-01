@@ -47,6 +47,17 @@ namespace
                std::fabs(Dot(up, forward) / (upLength * forwardLength)) < kMaximumNormalizedDot;
     }
 
+    float MagnifiedVerticalFov(const float fpsFov, const float magnification)
+    {
+        if (!std::isfinite(fpsFov) || fpsFov <= 1.0f || fpsFov >= 179.0f ||
+            !std::isfinite(magnification) || magnification <= 0.0f)
+            return 0.0f;
+
+        constexpr float DegreesToHalfRadians = 0.008726646259971648f;
+        constexpr float RadiansToDegrees = 57.29577951308232f;
+        return 2.0f * std::atan(std::tan(fpsFov * DegreesToHalfRadians) / magnification) * RadiansToDegrees;
+    }
+
     bool ReadViewMatrix(const MemoryClient& memory, std::uint64_t camera, Unity::Matrix4x4& matrix)
     {
         const auto configured = UnityOffsets::Camera::ViewMatrix;
@@ -59,10 +70,212 @@ namespace
     bool ValidCamera(const MemoryClient& memory, std::uint64_t camera)
     {
         Unity::Matrix4x4 matrix{};
-        float fov = 0.0f, aspect = 0.0f;
+        float fov = 0.0f;
         return Unity::IsValidAddress(camera) && ReadViewMatrix(memory, camera, matrix) &&
-               memory.TryRead(camera + UnityOffsets::Camera::Fov, fov, true) && memory.TryRead(camera + UnityOffsets::Camera::AspectRatio, aspect, true) && std::isfinite(fov) &&
-               fov >= 1.0f && fov < 180.0f && std::isfinite(aspect) && aspect > 0.0f && ValidViewMatrix(matrix);
+               memory.TryRead(camera + UnityOffsets::Camera::Fov, fov, true) && std::isfinite(fov) &&
+               fov >= 1.0f && fov < 180.0f && ValidViewMatrix(matrix);
+    }
+
+    bool Pointer(const MemoryClient& memory, const std::uint64_t address, std::uint64_t& value)
+    {
+        return memory.TryRead(address, value, true) && Unity::IsValidAddress(value);
+    }
+
+    bool OpticOffsetsReady()
+    {
+        using namespace ArenaOffsets;
+        return Player::ProceduralWeaponAnimation && ProceduralWeaponAnimation::IsAiming && ProceduralWeaponAnimation::Optics &&
+               SightNBone::Mod && SightNBone::Bone && SightComponent::Template && SightComponent::ScopeSelectedModes &&
+               SightComponent::SelectedScope && SightComponent::ScopeZoomValue && SightInterface::Zooms &&
+               CameraManager::OpticCameraManager && OpticCameraManager::Camera && OpticCameraManager::CurrentOpticSight &&
+               OpticSight::ScopeTransform;
+    }
+
+    bool SameUnityObject(const MemoryClient& memory, const std::uint64_t left, const std::uint64_t right)
+    {
+        if (!Unity::IsValidAddress(left) || !Unity::IsValidAddress(right))
+            return false;
+        if (left == right)
+            return true;
+        std::uint64_t leftNative = 0, rightNative = 0;
+        return Pointer(memory, left + 0x10, leftNative) && Pointer(memory, right + 0x10, rightNative) && leftNative == rightNative;
+    }
+
+    float ReadSelectedZoom(const MemoryClient& memory, const std::uint64_t sightTemplate, const std::uint64_t selectedModes, const int selectedScope,
+                           const float scopeZoomValue)
+    {
+        constexpr int MaximumScopes = 16;
+        constexpr int MaximumModes = 16;
+        if (!Unity::IsValidAddress(sightTemplate) || selectedScope < 0 || selectedScope >= MaximumScopes)
+            return -1.0f;
+
+        std::uint64_t zoomArrays = 0;
+        if (!Pointer(memory, sightTemplate + ArenaOffsets::SightInterface::Zooms, zoomArrays))
+            return -1.0f;
+        int scopeCount = 0;
+        if (!memory.TryRead(zoomArrays + 0x18, scopeCount, true) || scopeCount <= 0 || scopeCount > MaximumScopes || selectedScope >= scopeCount)
+            return -1.0f;
+
+        int selectedMode = 0;
+        if (Unity::IsValidAddress(selectedModes))
+        {
+            int modeEntryCount = 0;
+            if (memory.TryRead(selectedModes + 0x18, modeEntryCount, true) && modeEntryCount > 0 && modeEntryCount <= MaximumScopes && selectedScope < modeEntryCount)
+                memory.TryRead(selectedModes + 0x20 + static_cast<std::uint64_t>(selectedScope) * sizeof(int), selectedMode, true);
+        }
+
+        std::uint64_t zoomArray = 0;
+        if (!Pointer(memory, zoomArrays + 0x20 + static_cast<std::uint64_t>(selectedScope) * sizeof(std::uint64_t), zoomArray))
+            return -1.0f;
+        int zoomCount = 0;
+        if (!memory.TryRead(zoomArray + 0x18, zoomCount, true) || zoomCount <= 0 || zoomCount > MaximumModes)
+            return -1.0f;
+        if (selectedMode < 0 || selectedMode >= zoomCount)
+            selectedMode = 0;
+
+        float selectedZoom = -1.0f;
+        if (!memory.TryRead(zoomArray + 0x20 + static_cast<std::uint64_t>(selectedMode) * sizeof(float), selectedZoom, true) ||
+            !std::isfinite(selectedZoom) || selectedZoom <= 0.0f || selectedZoom >= 100.0f)
+            return -1.0f;
+
+        float minimumZoom = 100.0f, maximumZoom = 0.0f;
+        for (int scope = 0; scope < scopeCount; ++scope)
+        {
+            std::uint64_t modes = 0;
+            int modeCount = 0;
+            if (!Pointer(memory, zoomArrays + 0x20 + static_cast<std::uint64_t>(scope) * sizeof(std::uint64_t), modes) ||
+                !memory.TryRead(modes + 0x18, modeCount, true) || modeCount <= 0 || modeCount > MaximumModes)
+                continue;
+            for (int mode = 0; mode < modeCount; ++mode)
+            {
+                float zoom = 0.0f;
+                if (memory.TryRead(modes + 0x20 + static_cast<std::uint64_t>(mode) * sizeof(float), zoom, true) && std::isfinite(zoom) && zoom > 0.0f && zoom < 100.0f)
+                {
+                    minimumZoom = (std::min)(minimumZoom, zoom);
+                    maximumZoom = (std::max)(maximumZoom, zoom);
+                }
+            }
+        }
+
+        // Arena exposes a live optic FOV for variable scopes. Its observed
+        // 1x endpoint is roughly 26.5 degrees (EFT uses 30), so use Arena's
+        // baseline before clamping to the template's declared zoom range.
+        if (minimumZoom > 0.0f && maximumZoom > minimumZoom + 0.01f && std::isfinite(scopeZoomValue) && scopeZoomValue > 0.0f)
+        {
+            constexpr float ScopeBaseFov = 26.5f;
+            constexpr float EndpointTolerance = 0.15f;
+            const float liveZoom = ScopeBaseFov / scopeZoomValue;
+            if (std::isfinite(liveZoom) && liveZoom >= minimumZoom - EndpointTolerance &&
+                liveZoom <= maximumZoom * (1.0f + EndpointTolerance))
+            {
+                selectedZoom = (std::clamp)(liveZoom, minimumZoom, maximumZoom);
+
+                // Honour the template's exact 1x stop despite small live-FOV
+                // noise near the endpoint.
+                if (minimumZoom <= 1.01f && selectedZoom <= 1.15f)
+                    selectedZoom = minimumZoom;
+            }
+        }
+        return selectedZoom;
+    }
+
+    bool ReadActiveMagnification(const MemoryClient& memory, const std::uint64_t pwa, const std::uint64_t currentOpticSight,
+                                 const std::uint64_t currentScopeTransform, float& magnification, std::uint64_t& sightIdentity,
+                                 std::uint64_t& opticsListIdentity)
+    {
+        constexpr int MaximumOptics = 16;
+        magnification = 1.0f;
+        sightIdentity = 0;
+        opticsListIdentity = 0;
+        std::uint64_t opticsList = 0, items = 0;
+        int count = 0;
+        if (!Pointer(memory, pwa + ArenaOffsets::ProceduralWeaponAnimation::Optics, opticsList) ||
+            !memory.TryRead(opticsList + UnityOffsets::ManagedList::Count, count, true) || count <= 0 || count > MaximumOptics ||
+            !Pointer(memory, opticsList + UnityOffsets::ManagedList::ItemsPtr, items))
+            return false;
+        opticsListIdentity = opticsList;
+
+        float firstValidZoom = -1.0f;
+        std::uint64_t firstValidSight = 0;
+        int validSights = 0;
+        for (int index = 0; index < count; ++index)
+        {
+            std::uint64_t sightBone = 0, sightComponent = 0, sightTemplate = 0, selectedModes = 0, boneTransform = 0;
+            if (!Pointer(memory, items + UnityOffsets::ManagedArray::FirstElement + static_cast<std::uint64_t>(index) * sizeof(std::uint64_t), sightBone) ||
+                !Pointer(memory, sightBone + ArenaOffsets::SightNBone::Mod, sightComponent) ||
+                !Pointer(memory, sightComponent + ArenaOffsets::SightComponent::Template, sightTemplate))
+                continue;
+
+            Pointer(memory, sightBone + ArenaOffsets::SightNBone::Bone, boneTransform);
+            Pointer(memory, sightComponent + ArenaOffsets::SightComponent::ScopeSelectedModes, selectedModes);
+            int selectedScope = -1;
+            float scopeZoomValue = 0.0f;
+            memory.TryRead(sightComponent + ArenaOffsets::SightComponent::SelectedScope, selectedScope, true);
+            memory.TryRead(sightComponent + ArenaOffsets::SightComponent::ScopeZoomValue, scopeZoomValue, true);
+            const float zoom = ReadSelectedZoom(memory, sightTemplate, selectedModes, selectedScope, scopeZoomValue);
+            if (!std::isfinite(zoom) || zoom <= 0.0f)
+                continue;
+
+            ++validSights;
+            if (firstValidZoom < 0.0f)
+            {
+                firstValidZoom = zoom;
+                firstValidSight = sightBone;
+            }
+            const bool selected = currentOpticSight == sightBone || currentOpticSight == sightComponent ||
+                                  SameUnityObject(memory, currentScopeTransform, boneTransform);
+            if (selected)
+            {
+                magnification = zoom;
+                sightIdentity = sightBone;
+                return true;
+            }
+        }
+
+        // Match MeatyArena's selection policy: prefer CurrentOpticSight, then
+        // retain the first valid sight when the managed/current-sight objects
+        // cannot be compared (common when those wrapper fields are hidden).
+        if (validSights > 0)
+        {
+            magnification = firstValidZoom;
+            sightIdentity = firstValidSight;
+            return true;
+        }
+        return false;
+    }
+
+    struct OpticSelection
+    {
+        std::uint64_t manager = 0;
+        std::uint64_t camera = 0;
+        float magnification = 1.0f;
+        bool sightResolved = false;
+        std::uint64_t opticsList = 0;
+        std::uint64_t sight = 0;
+        std::uint64_t currentSight = 0;
+    };
+
+    bool ResolveOpticSelection(const MemoryClient& memory, const std::uint64_t cameraManager, const std::uint64_t pwa, OpticSelection& selection)
+    {
+        selection = {};
+        if (!OpticOffsetsReady() || !Unity::IsValidAddress(cameraManager) || !Unity::IsValidAddress(pwa) ||
+            !Pointer(memory, cameraManager + ArenaOffsets::CameraManager::OpticCameraManager, selection.manager))
+            return false;
+
+        std::uint64_t currentSight = 0, currentScopeTransform = 0;
+        if (memory.TryRead(selection.manager + ArenaOffsets::OpticCameraManager::CurrentOpticSight, currentSight, true) && Unity::IsValidAddress(currentSight))
+            Pointer(memory, currentSight + ArenaOffsets::OpticSight::ScopeTransform, currentScopeTransform);
+        else
+            currentSight = 0;
+        selection.currentSight = currentSight;
+
+        if (!ReadActiveMagnification(memory, pwa, currentSight, currentScopeTransform, selection.magnification, selection.sight, selection.opticsList))
+            return false;
+        selection.sightResolved = true;
+
+        std::uint64_t cameraReference = 0;
+        return Pointer(memory, selection.manager + ArenaOffsets::OpticCameraManager::Camera, cameraReference) &&
+               Pointer(memory, cameraReference + 0x10, selection.camera);
     }
 
     bool NativeCameraAddressFromInstance(const MemoryClient& memory, std::uint64_t instance, std::uint64_t& camera)
@@ -262,9 +475,16 @@ bool Unity::Camera::Resolve(std::string& error)
     return false;
 }
 
-bool Unity::Camera::Tick(std::string& error)
+bool Unity::Camera::Tick(std::string& error, const std::uint64_t localPlayer)
 {
+    const std::string previousOpticStatus = opticStatus_;
     ready_ = false;
+    ads_ = false;
+    usingOptic_ = false;
+    magnification_ = 1.0f;
+    opticManagerInstance_ = 0;
+    opticAddress_ = 0;
+    opticStatus_ = "FPS camera; ADS inactive";
     holdingPreviousFrame_ = false;
     const auto now = std::chrono::steady_clock::now();
 
@@ -327,17 +547,122 @@ bool Unity::Camera::Tick(std::string& error)
     if (!IsValidAddress(address_) && !Resolve(error))
         return false;
 
+    // The FPS camera is the mandatory baseline. Optic selection below may
+    // replace this sample, but no optic failure can make a valid FPS sample
+    // unavailable.
     Matrix4x4 raw{};
-    if (!ReadViewMatrix(memory_, address_, raw) || !memory_.TryRead(address_ + UnityOffsets::Camera::Fov, fov_, true) ||
-        !memory_.TryRead(address_ + UnityOffsets::Camera::AspectRatio, aspect_, true) || !std::isfinite(fov_) || fov_ < 1.0f || fov_ >= 180.0f || !std::isfinite(aspect_) ||
-        aspect_ <= 0.0f || !ValidViewMatrix(raw))
+    float sampledFov = 0.0f;
+    float sampledAspect = 0.0f;
+    memory_.TryRead(address_ + UnityOffsets::Camera::AspectRatio, sampledAspect, true);
+    if (!std::isfinite(sampledAspect) || sampledAspect <= 0.0f)
+        sampledAspect = 0.0f;
+    if (!ReadViewMatrix(memory_, address_, raw) || !memory_.TryRead(address_ + UnityOffsets::Camera::Fov, sampledFov, true) ||
+        !std::isfinite(sampledFov) || sampledFov < 1.0f || sampledFov >= 180.0f || !ValidViewMatrix(raw))
     {
         ++rejectedSamples_;
         address_ = 0;
-        error = "Camera matrix, FOV or aspect read failed validation; resolving the active camera again.";
+        error = "Camera matrix or FOV read failed validation; resolving the active camera again.";
         return false;
     }
     matrix_.Update(raw);
+    fov_ = sampledFov;
+    aspect_ = sampledAspect;
+
+    std::uint64_t pwa = 0;
+    if (IsValidAddress(localPlayer) && ArenaOffsets::Player::ProceduralWeaponAnimation && ArenaOffsets::ProceduralWeaponAnimation::IsAiming &&
+        Pointer(memory_, localPlayer + ArenaOffsets::Player::ProceduralWeaponAnimation, pwa))
+        memory_.TryRead(pwa + ArenaOffsets::ProceduralWeaponAnimation::IsAiming, ads_, true);
+
+    if (ads_)
+    {
+        constexpr auto OpticSampleGrace = std::chrono::milliseconds(100);
+        OpticSelection optic{};
+        const bool opticReady = ResolveOpticSelection(memory_, managerInstance_, pwa, optic);
+        if (optic.sightResolved)
+        {
+            const bool sightChanged = pwa != lastOpticPwa_ || optic.opticsList != lastOpticsList_ || optic.sight != lastOpticSight_ ||
+                                      optic.currentSight != lastCurrentOpticSight_;
+            if (sightChanged)
+            {
+                hasLastValidOpticSample_ = false;
+                lastValidOpticAddress_ = 0;
+                lastValidOpticSample_ = {};
+            }
+            lastOpticPwa_ = pwa;
+            lastOpticsList_ = optic.opticsList;
+            lastOpticSight_ = optic.sight;
+            lastCurrentOpticSight_ = optic.currentSight;
+            magnification_ = optic.magnification;
+        }
+        if (!optic.sightResolved)
+            opticStatus_ = "ADS active; sight zoom unresolved (FPS fallback)";
+        else if (optic.magnification <= 1.01f)
+            opticStatus_ = "ADS active; selected sight is 1x (FPS fallback)";
+        else if (!opticReady)
+            opticStatus_ = "ADS active; optic camera unavailable (FPS fallback)";
+        else
+        {
+            Matrix4x4 opticRaw{};
+            const float opticFov = MagnifiedVerticalFov(sampledFov, optic.magnification);
+            const float opticAspect = sampledAspect;
+            if (ReadViewMatrix(memory_, optic.camera, opticRaw) && opticFov > 1.0f && opticFov < 179.0f && ValidViewMatrix(opticRaw))
+            {
+                matrix_.Update(opticRaw);
+                fov_ = opticFov;
+                aspect_ = opticAspect;
+                opticManagerInstance_ = optic.manager;
+                opticAddress_ = optic.camera;
+                magnification_ = optic.magnification;
+                usingOptic_ = true;
+                opticStatus_ = "ADS active; magnified optic camera selected";
+
+                lastValidOpticMatrix_ = opticRaw;
+                lastValidOpticFov_ = opticFov;
+                lastValidOpticAspect_ = opticAspect;
+                lastValidOpticAddress_ = optic.camera;
+                hasLastValidOpticSample_ = true;
+                lastValidOpticSample_ = now;
+            }
+            else if (hasLastValidOpticSample_ && optic.camera == lastValidOpticAddress_ && now - lastValidOpticSample_ <= OpticSampleGrace)
+            {
+                matrix_.Update(lastValidOpticMatrix_);
+                fov_ = lastValidOpticFov_;
+                aspect_ = lastValidOpticAspect_;
+                opticManagerInstance_ = optic.manager;
+                opticAddress_ = lastValidOpticAddress_;
+                usingOptic_ = true;
+                holdingPreviousFrame_ = true;
+                opticStatus_ = "ADS active; magnified optic camera selected";
+            }
+            else
+                opticStatus_ = "ADS active; optic sample invalid (FPS fallback)";
+        }
+
+        if (optic.sightResolved && optic.magnification > 1.01f && !opticReady && hasLastValidOpticSample_ &&
+            now - lastValidOpticSample_ <= OpticSampleGrace)
+        {
+            matrix_.Update(lastValidOpticMatrix_);
+            fov_ = lastValidOpticFov_;
+            aspect_ = lastValidOpticAspect_;
+            opticManagerInstance_ = optic.manager;
+            opticAddress_ = lastValidOpticAddress_;
+            usingOptic_ = true;
+            holdingPreviousFrame_ = true;
+            opticStatus_ = "ADS active; magnified optic camera selected";
+        }
+    }
+    else
+    {
+        hasLastValidOpticSample_ = false;
+        lastValidOpticAddress_ = 0;
+        lastValidOpticSample_ = {};
+        lastOpticPwa_ = 0;
+        lastOpticsList_ = 0;
+        lastOpticSight_ = 0;
+        lastCurrentOpticSight_ = 0;
+    }
+    if (opticStatus_ != previousOpticStatus)
+        Log::Write("Camera optic: " + opticStatus_ + ".");
     ready_ = true;
     error.clear();
     return true;
@@ -345,5 +670,6 @@ bool Unity::Camera::Tick(std::string& error)
 
 bool Unity::Camera::WorldToScreen(const Vector3& world, Vector2& screen, float width, float height) const
 {
-    return ready_ && matrix_.WorldToScreen(world, screen, width, height, fov_, aspect_);
+    const float viewportAspect = height > 0.0f ? width / height : 0.0f;
+    return ready_ && matrix_.WorldToScreen(world, screen, width, height, fov_, viewportAspect);
 }

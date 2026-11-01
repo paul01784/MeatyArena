@@ -53,4 +53,9 @@ namespace ArenaTeams
             return isAI ? Colour{240, 230, 60} : Colour{200, 200, 200};
         }
     }
+
+    inline Colour RelativeColour(bool localTeam)
+    {
+        return localTeam ? Colour{70, 130, 230} : Colour{230, 60, 60};
+    }
 } // namespace ArenaTeams

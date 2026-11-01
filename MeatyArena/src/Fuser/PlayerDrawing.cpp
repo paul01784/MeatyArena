@@ -72,7 +72,7 @@ namespace FuserDrawing
             if (!hasTop)
                 continue;
             const bool teammate = localTeam >= 0 && player.teamId == localTeam;
-            const ArenaTeams::Colour teamColour = ArenaTeams::DisplayColour(player.teamId, teammate, player.isAI);
+            const ArenaTeams::Colour teamColour = ArenaTeams::RelativeColour(teammate);
             const ImU32 colour = IM_COL32(teamColour.r, teamColour.g, teamColour.b, 230);
             int skeletonLines = 0;
             if (config.showSkeleton)

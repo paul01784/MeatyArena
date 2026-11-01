@@ -108,6 +108,8 @@ void MemoryClient::OffsetUpdateWorker()
     {
         state_.store(MemoryConnectionState::Connected, std::memory_order_release);
         SetMessage(error.empty() ? "Offset update saved. Connected read-only." : "Offset update applied, but file save failed: " + error);
+        Log::WriteNotice(error.empty() ? NoticeColour::Green : NoticeColour::Red,
+                         error.empty() ? "Arena offsets updated and saved." : "Arena offsets updated, but the file could not be saved.");
     }
     else
     {
@@ -116,13 +118,14 @@ void MemoryClient::OffsetUpdateWorker()
         {
             ArenaOffsets::Special::TypeInfoTableRva = 0;
             ArenaOffsets::Special::GamePlayerOwnerTypeIndex = 0;
+            ArenaOffsets::Special::OpticLayoutResolved = false;
             UnityOffsets::RuntimeValidated = false;
             UnityOffsets::NativeLayoutValidated = false;
             UnityOffsets::Version.clear();
         }
         state_.store(MemoryConnectionState::Connected, std::memory_order_release);
         SetMessage("Offset update failed: " + error);
-        Log::Write("Resolver: manual offset update failed: " + error);
+        Log::WriteNotice(NoticeColour::Red, "Resolver: manual offset update failed: " + error);
     }
 }
 
@@ -673,7 +676,7 @@ void MemoryClient::ConnectWorker(ConnectionConfig config)
         if (!LoadApiLocked())
         {
             state_.store(MemoryConnectionState::Failed, std::memory_order_release);
-            SetMessage("vmm.dll could not be loaded. Copy the matching MemProcFS runtime beside MeatyArena.exe.");
+            SetMessage("vmm.dll could not be loaded. Copy the matching MemProcFS runtime into the MeatyArena application folder.");
             return;
         }
     }
@@ -830,6 +833,7 @@ void MemoryClient::ConnectWorker(ConnectionConfig config)
     {
         ArenaOffsets::Special::TypeInfoTableRva = 0;
         ArenaOffsets::Special::GamePlayerOwnerTypeIndex = 0;
+        ArenaOffsets::Special::OpticLayoutResolved = false;
         UnityOffsets::RuntimeValidated = false;
         UnityOffsets::NativeLayoutValidated = false;
         UnityOffsets::Version.clear();
@@ -860,8 +864,11 @@ void MemoryClient::ConnectWorker(ConnectionConfig config)
     else
         Log::Write("Input: " + keyboardError);
     state_.store(MemoryConnectionState::Connected, std::memory_order_release);
-    SetMessage(savedOffsetsReady ? std::string("Connected read-only to ") + TargetProfile::ProcessName + " (saved offsets)"
+    SetMessage(savedOffsetsReady ? std::string("Connected read-only to ") + TargetProfile::DisplayName + " (saved offsets)"
                                  : std::string("Connected; ") + resolverError);
+    Log::WriteNotice(savedOffsetsReady ? NoticeColour::Green : NoticeColour::Red,
+                     savedOffsetsReady ? std::string("DMA connected to ") + TargetProfile::DisplayName + "."
+                                       : std::string("DMA connected, but offsets need attention: ") + resolverError);
 }
 
 void MemoryClient::CloseHandleLocked()

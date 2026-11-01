@@ -103,8 +103,14 @@ Application::Application()
 {
     std::string error;
     Log::Initialize(GetExecutableDirectory() / "logs" / "meatyarena.log");
+    Log::WriteNotice(NoticeColour::Green, "Application loaded; waiting for DMA connection.");
     if (!configStore_.Load(config_, error))
         configStore_.Save(config_, error);
+    if (config_.connection.connectOnStartup)
+    {
+        memory_.ConnectAsync(config_.connection);
+        Log::WriteNotice(NoticeColour::White, "DMA auto-connect started.");
+    }
     if (config_.fuser.startOnLaunch)
         fuser_.Start();
     makcu.mouseUnitsPerScreenPixelX = config_.device.makcuMouseUnitsPerScreenPixelX;

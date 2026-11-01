@@ -6,6 +6,7 @@
 #include "../../Unity/Camera.h"
 #include "FireportTracker.h"
 
+#include <random>
 #include <vector>
 
 enum class AimState
@@ -92,9 +93,15 @@ public:
     {
         return lastTargetDistancePixels_;
     }
+    void InvalidateLocalState()
+    {
+        StopAutoFire();
+        fireport_.Clear(FireportState::LocalPlayerUnavailable);
+    }
 
 private:
     void StopAutoFire();
+    void ResetWeightedTarget();
 
     AimState state_ = AimState::Disabled;
     std::uint64_t lastTarget_ = 0;
@@ -111,5 +118,8 @@ private:
     bool manualFireHeld_ = false;
     std::uint64_t autoHoldCount_ = 0;
     float lastTargetDistancePixels_ = 0.0f;
+    std::uint64_t weightedTarget_ = 0;
+    int weightedBoneIndex_ = -1;
+    std::mt19937 random_{std::random_device{}()};
     FireportTracker fireport_;
 };

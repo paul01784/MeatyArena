@@ -18,6 +18,7 @@
 #include <cfloat>
 #include <filesystem>
 #include <sstream>
+#include <utility>
 
 namespace
 {
@@ -55,17 +56,79 @@ namespace
     {
         const float width = ImGui::GetContentRegionAvail().x;
         const float labelWidth = ImGui::CalcTextSize(title).x;
-        const float lineWidth = (std::max)(0.0f, (width - labelWidth - 16.0f) * 0.5f);
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const float lineY = start.y + ImGui::GetTextLineHeight() * 0.5f;
         const ImU32 lineColor = ImGui::GetColorU32(ImVec4(0.62f, 0.12f, 0.15f, 0.58f));
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(start.x, lineY), ImVec2(start.x + lineWidth, lineY), lineColor);
-        ImGui::GetWindowDrawList()->AddLine(ImVec2(start.x + lineWidth + 16.0f + labelWidth, lineY), ImVec2(start.x + width, lineY), lineColor);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + lineWidth + 8.0f);
         ImGui::TextColored(ImVec4(0.94f, 0.22f, 0.25f, 1.0f), "%s", title);
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(start.x + labelWidth + 12.0f, lineY), ImVec2(start.x + width, lineY), lineColor, 1.0f);
         if (description && *description)
-            ImGui::TextDisabled("%s", description);
+            ImGui::TextWrapped("%s", description);
         ImGui::Spacing();
+    }
+
+    void BeginCard(const char* id, float height = 0.0f)
+    {
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.060f, 0.066f, 0.98f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.18f, 0.19f, 0.21f, 0.95f));
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 11.0f));
+        ImGuiChildFlags childFlags = ImGuiChildFlags_Border | ImGuiChildFlags_AlwaysUseWindowPadding;
+        if (height <= 0.0f)
+            childFlags |= ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize;
+        ImGui::BeginChild(id, ImVec2(0.0f, height), childFlags,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor(2);
+    }
+
+    void EndCard()
+    {
+        ImGui::EndChild();
+    }
+
+    bool CompactSliderFloat(const char* id, float* value, float minimum, float maximum, const char* format, float speed = 0.01f)
+    {
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(92.0f);
+        bool changed = ImGui::DragFloat("##Value", value, speed, minimum, maximum, format, ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 9.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderFloat("##Track", value, minimum, maximum, "", ImGuiSliderFlags_NoInput);
+        ImGui::PopStyleVar(2);
+        ImGui::PopID();
+        return changed;
+    }
+
+    bool CompactSliderInt(const char* id, int* value, int minimum, int maximum, const char* format)
+    {
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(92.0f);
+        bool changed = ImGui::DragInt("##Value", value, 1.0f, minimum, maximum, format, ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 9.0f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        changed |= ImGui::SliderInt("##Track", value, minimum, maximum, "", ImGuiSliderFlags_NoInput);
+        ImGui::PopStyleVar(2);
+        ImGui::PopID();
+        return changed;
+    }
+
+    void StatusBadge(const char* text, const ImVec4& colour)
+    {
+        const ImVec2 textSize = ImGui::CalcTextSize(text);
+        const ImVec2 size(textSize.x + 18.0f, textSize.y + 8.0f);
+        const ImVec2 minimum = ImGui::GetCursorScreenPos();
+        const ImVec2 maximum(minimum.x + size.x, minimum.y + size.y);
+        ImGui::PushID(text);
+        ImGui::InvisibleButton("##StatusBadge", size);
+        ImGui::PopID();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(ImVec4(colour.x * 0.22f, colour.y * 0.22f, colour.z * 0.22f, 0.96f)), 3.0f);
+        draw->AddRect(minimum, maximum, ImGui::GetColorU32(ImVec4(colour.x, colour.y, colour.z, 0.48f)), 3.0f);
+        draw->AddText(ImVec2(minimum.x + 9.0f, minimum.y + 4.0f), ImGui::GetColorU32(colour), text);
     }
 
     void DrawCenteredStatus(const ImVec2 center, ImFont* font, float size, const ImVec4 color, const char* text)
@@ -78,9 +141,56 @@ namespace
         ImGui::GetWindowDrawList()->AddText(font, size, ImVec2(center.x - dimensions.x * 0.5f, center.y - dimensions.y * 0.5f), ImGui::GetColorU32(color), text);
     }
 
+    void DrawNotice(ImDrawList& draw, const ImVec2& origin, const ImVec2& size)
+    {
+        constexpr double HoldSeconds = 5.0;
+        constexpr double FadeSeconds = 0.75;
+        const auto notice = Log::GetNotice(HoldSeconds + FadeSeconds);
+        if (!notice)
+            return;
+
+        float opacity = 1.0f;
+        if (notice->ageSeconds > HoldSeconds)
+            opacity = 1.0f - static_cast<float>((notice->ageSeconds - HoldSeconds) / FadeSeconds);
+        opacity = (std::clamp)(opacity, 0.0f, 1.0f);
+
+        std::string text = notice->text;
+        constexpr std::size_t MaximumNoticeCharacters = 120;
+        if (text.size() > MaximumNoticeCharacters)
+            text = text.substr(0, MaximumNoticeCharacters - 3) + "...";
+        ImFont* font = ImGui::GetFont();
+        const float fontSize = font->FontSize;
+        const float maximumTextWidth = (std::max)(40.0f, size.x - 64.0f);
+        ImVec2 textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, text.c_str());
+        while (textSize.x > maximumTextWidth && text.size() > 4)
+        {
+            text.resize(text.size() - 4);
+            text += "...";
+            textSize = font->CalcTextSizeA(fontSize, FLT_MAX, 0.0f, text.c_str());
+        }
+        const ImVec2 boxSize(textSize.x + 36.0f, textSize.y + 24.0f);
+        const ImVec2 boxMin(origin.x + (size.x - boxSize.x) * 0.5f, origin.y + size.y - boxSize.y - 10.0f);
+        const ImVec2 boxMax(boxMin.x + boxSize.x, boxMin.y + boxSize.y);
+        ImU32 textColour = IM_COL32(255, 255, 255, static_cast<int>(255.0f * opacity));
+        if (notice->colour == NoticeColour::Red)
+            textColour = IM_COL32(255, 62, 68, static_cast<int>(255.0f * opacity));
+        else if (notice->colour == NoticeColour::Green)
+            textColour = IM_COL32(74, 222, 128, static_cast<int>(255.0f * opacity));
+        draw.AddRectFilled(boxMin, boxMax, IM_COL32(54, 5, 9, static_cast<int>(230.0f * opacity)), 9.0f);
+        draw.AddRect(boxMin, boxMax, IM_COL32(255, 44, 55, static_cast<int>(255.0f * opacity)), 9.0f, 0, 2.0f);
+        draw.AddText(font, fontSize, ImVec2(boxMin.x + 18.0f, boxMin.y + 12.0f), textColour, text.c_str());
+    }
+
     constexpr const char* kAimBoneNames[] = {"Head",         "Neck",          "Upper spine", "Mid spine",  "Lower spine", "Pelvis",      "Left collar", "Right collar",
                                              "Left forearm", "Right forearm", "Left palm",   "Right palm", "Left thigh",  "Right thigh", "Left foot",   "Right foot"};
+    constexpr const char* kAimTargetModeNames[] = {"Closest bone", "Fixed bone", "Weighted zones"};
     constexpr const char* kAutoClickModeNames[] = {"Single", "Auto"};
+
+    const char* AimTargetModeName(AimTargetMode mode)
+    {
+        const int index = (std::clamp)(static_cast<int>(mode), 0, IM_ARRAYSIZE(kAimTargetModeNames) - 1);
+        return kAimTargetModeNames[index];
+    }
 
     const char* AutoClickModeName(AutoClickMode mode)
     {
@@ -159,7 +269,51 @@ void MainWindow::Render()
     const MemoryStatus status = memory_.GetStatus();
     if (status.state == MemoryConnectionState::Disconnected || status.state == MemoryConnectionState::Connecting ||
         status.state == MemoryConnectionState::WaitingForProcess || status.state == MemoryConnectionState::Failed)
+    {
         automaticOffsetUpdateAttempted_ = false;
+        nextCoreOffsetRetry_ = {};
+    }
+
+    if (status.state == MemoryConnectionState::Connected && status.moduleBase && status.moduleBase != buildIdentityModuleBase_)
+    {
+        RuntimeResolver::BuildIdentity identity{};
+        if (RuntimeResolver::DetectBuildIdentity(memory_, identity))
+        {
+            char shortId[16]{};
+            char details[96]{};
+            std::snprintf(shortId, sizeof(shortId), "%08X", identity.gameAssemblyTimestamp);
+            std::snprintf(details, sizeof(details), "GA %08X/%llX | UP %08X/%llX", identity.gameAssemblyTimestamp,
+                          static_cast<unsigned long long>(identity.gameAssemblyImageSize), identity.unityPlayerTimestamp,
+                          static_cast<unsigned long long>(identity.unityPlayerImageSize));
+            gameBuildId_ = shortId;
+            gameBuildDetails_ = details;
+        }
+        else
+        {
+            gameBuildId_.clear();
+            gameBuildDetails_.clear();
+        }
+        buildIdentityModuleBase_ = status.moduleBase;
+    }
+    else if (!status.moduleBase)
+    {
+        buildIdentityModuleBase_ = 0;
+        gameBuildId_.clear();
+        gameBuildDetails_.clear();
+    }
+
+    const bool runtimeIdentityReady = status.state == MemoryConnectionState::Connected && UnityOffsets::RuntimeValidated && !UnityOffsets::Version.empty();
+    const std::string runtimeUnityVersion = runtimeIdentityReady ? UnityOffsets::Version : std::string{};
+    std::string windowTitle = std::string("MeatyArena ") + AppVersion::Number;
+    if (!gameBuildId_.empty())
+        windowTitle += " | Arena " + gameBuildId_;
+    if (!runtimeUnityVersion.empty())
+        windowTitle += " | Unity " + runtimeUnityVersion;
+    if (window_ && windowTitle != appliedWindowTitle_)
+    {
+        SetWindowTextA(window_, windowTitle.c_str());
+        appliedWindowTitle_ = std::move(windowTitle);
+    }
     const bool wasInRaid = status.state == MemoryConnectionState::Connected && worldSource_.InRaid();
     const bool highRefreshFuser = fuser_.IsRunning() && wasInRaid;
 
@@ -173,12 +327,38 @@ void MainWindow::Render()
     const std::uint64_t localPlayerAddress = worldSource_.LocalPlayerAddress();
     const bool raidChanged = inRaid != lastInRaid_;
     const bool localPlayerChanged = localPlayerAddress != lastLocalPlayerAddress_;
-    if (raidChanged || (inRaid && localPlayerChanged))
+    bool localRuntimeChanged = false;
+    if (inRaid && Unity::IsValidAddress(localPlayerAddress) && ArenaOffsets::Player::ProceduralWeaponAnimation && ArenaOffsets::Player::HandsController)
+    {
+        std::uint64_t pwa = 0;
+        std::uint64_t hands = 0;
+        const bool pwaRead = memory_.TryRead(localPlayerAddress + ArenaOffsets::Player::ProceduralWeaponAnimation, pwa, true);
+        const bool handsRead = memory_.TryRead(localPlayerAddress + ArenaOffsets::Player::HandsController, hands, true);
+        if (pwaRead && handsRead)
+        {
+            if (!localPlayerChanged && localRuntimeIdentityReady_ && (pwa != lastLocalPwaAddress_ || hands != lastLocalHandsAddress_))
+                localRuntimeChanged = true;
+            lastLocalPwaAddress_ = pwa;
+            lastLocalHandsAddress_ = hands;
+            localRuntimeIdentityReady_ = true;
+        }
+    }
+    else
+    {
+        lastLocalPwaAddress_ = 0;
+        lastLocalHandsAddress_ = 0;
+        localRuntimeIdentityReady_ = false;
+    }
+    if (raidChanged || (inRaid && (localPlayerChanged || localRuntimeChanged)))
     {
         camera_.Invalidate();
+        aim_.InvalidateLocalState();
         nextCameraPoll_ = now;
         if (raidChanged)
-            Log::Write(inRaid ? "Camera: match started; resolving active camera." : "Camera: match ended; cleared cached camera state.");
+            Log::WriteNotice(inRaid ? NoticeColour::Green : NoticeColour::White,
+                             inRaid ? "Match started; resolving live camera and players." : "Match ended; live state cleared.");
+        else if (localRuntimeChanged)
+            Log::WriteNotice(NoticeColour::White, "Local weapon/player runtime changed; refreshing camera and fireport.");
         else
             Log::Write("Camera: local player changed; resolving active camera immediately.");
     }
@@ -186,7 +366,7 @@ void MainWindow::Render()
     lastLocalPlayerAddress_ = localPlayerAddress;
     if (status.state == MemoryConnectionState::Connected && now >= nextCameraPoll_)
     {
-        camera_.Tick(cameraError_);
+        camera_.Tick(cameraError_, localPlayerAddress);
         nextCameraPoll_ = now + std::chrono::milliseconds(camera_.Ready() ? (highRefreshFuser ? 4 : 16) : (inRaid ? 25 : 100));
     }
     if (status.state != MemoryConnectionState::Connected)
@@ -226,11 +406,17 @@ void MainWindow::Render()
     else
         RenderWaitingStatus(status);
     RenderRightMenu();
-    char versionLabel[32]{};
-    std::snprintf(versionLabel, sizeof(versionLabel), "v%s", AppVersion::Number);
+    char versionLabel[160]{};
+    if (!gameBuildId_.empty() && !runtimeUnityVersion.empty())
+        std::snprintf(versionLabel, sizeof(versionLabel), "v%s | Arena %s | Unity %s", AppVersion::Number, gameBuildId_.c_str(), runtimeUnityVersion.c_str());
+    else if (!gameBuildId_.empty())
+        std::snprintf(versionLabel, sizeof(versionLabel), "v%s | Arena %s", AppVersion::Number, gameBuildId_.c_str());
+    else
+        std::snprintf(versionLabel, sizeof(versionLabel), "v%s", AppVersion::Number);
     const ImVec2 versionSize = ImGui::CalcTextSize(versionLabel);
     ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - versionSize.x - 12.0f, ImGui::GetWindowHeight() - versionSize.y - 9.0f));
     ImGui::TextDisabled("%s", versionLabel);
+    DrawNotice(*ImGui::GetWindowDrawList(), ImGui::GetWindowPos(), ImGui::GetWindowSize());
     ImGui::End();
     if (!inRaid)
         ImGui::PopStyleColor();
@@ -240,11 +426,23 @@ void MainWindow::Render()
     if (fuser_.IsRunning())
         RenderFuserOutput();
 
-    if (status.state == MemoryConnectionState::Connected && inRaid && !automaticOffsetUpdateAttempted_)
+    if (status.state == MemoryConnectionState::Connected)
     {
         std::error_code fileError;
         const bool savedOffsetsExist = std::filesystem::exists(RuntimeResolver::OffsetFilePath(), fileError);
-        if (!savedOffsetsExist && !fileError)
+        const bool coreOffsetsMissing = ArenaOffsets::Special::TypeInfoTableRva == 0 || !UnityOffsets::RuntimeValidated || !UnityOffsets::NativeLayoutValidated;
+        const bool opticOffsetsMissing = ArenaOffsets::ProceduralWeaponAnimation::IsAiming == 0 || !ArenaOffsets::Special::OpticLayoutResolved;
+        if (coreOffsetsMissing && now >= nextCoreOffsetRetry_)
+        {
+            nextCoreOffsetRetry_ = now + std::chrono::seconds(20);
+            players_.Stop();
+            camera_.Invalidate();
+            if (memory_.UpdateOffsetsAsync())
+                Log::Write("Resolver: core offsets are unavailable; starting an automatic update. If no remote players are spawned yet, it will retry.");
+            else
+                Log::Write("Resolver: automatic core-offset update could not start; use Update Offsets to retry.");
+        }
+        else if (!coreOffsetsMissing && inRaid && !automaticOffsetUpdateAttempted_ && (!savedOffsetsExist || opticOffsetsMissing) && !fileError)
         {
             const auto snapshots = players_.GetPlayers();
             const bool remoteEntityReady = std::any_of(snapshots.begin(), snapshots.end(), [](const PlayerSnapshot& player)
@@ -257,7 +455,9 @@ void MainWindow::Render()
                 players_.Stop();
                 camera_.Invalidate();
                 if (memory_.UpdateOffsetsAsync())
-                    Log::Write("Resolver: arena-offsets.json is missing; active match and remote entities detected, starting one automatic offset update.");
+                    Log::Write(savedOffsetsExist
+                                   ? "Resolver: saved offsets predate ADS/optic support; active match detected, starting one automatic offset update."
+                                   : "Resolver: arena-offsets.json is missing; active match and remote entities detected, starting one automatic offset update.");
                 else
                     Log::Write("Resolver: automatic offset update could not start; use Update Offsets to retry.");
             }
@@ -337,8 +537,8 @@ void MainWindow::RenderPanel()
                         : activePanel_ == Panel::Debug  ? "Debug / Diagnostics"
                                                         : "MAKCU / Ferrum";
     const bool debugPanel = activePanel_ == Panel::Debug;
-    const float width = debugPanel ? 720.0f : activePanel_ == Panel::Devices ? 760.0f : activePanel_ == Panel::Fuser || activePanel_ == Panel::Offsets ? 540.0f : 470.0f;
-    const float height = debugPanel ? 650.0f : activePanel_ == Panel::Devices ? 620.0f : activePanel_ == Panel::Fuser ? 500.0f : activePanel_ == Panel::Offsets ? 410.0f : 390.0f;
+    const float width = debugPanel ? 780.0f : activePanel_ == Panel::Devices ? 780.0f : activePanel_ == Panel::Fuser ? 600.0f : activePanel_ == Panel::Offsets ? 580.0f : 500.0f;
+    const float height = debugPanel ? 680.0f : activePanel_ == Panel::Devices ? 650.0f : activePanel_ == Panel::Fuser ? 450.0f : activePanel_ == Panel::Offsets ? 560.0f : 490.0f;
     if (debugPanel)
     {
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - 72.0f, viewport->WorkPos.y + 68.0f), ImGuiCond_Appearing);
@@ -382,64 +582,168 @@ void MainWindow::RenderPanel()
 
 void MainWindow::RenderConnectionTab()
 {
-    SectionTitle("DMA connection", nullptr);
     const MemoryStatus status = memory_.GetStatus();
     const bool busy =
         status.state == MemoryConnectionState::Connecting || status.state == MemoryConnectionState::WaitingForProcess || status.state == MemoryConnectionState::Resolving;
+
+    BeginCard("##DmaConnectionCard");
+    SectionTitle("DMA connection", "Connect to the configured DMA source and wait for the Arena process.");
     ImGui::BeginDisabled(busy);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.13f, 0.16f, 1.0f));
     if (ImGui::Button("Connect", ImVec2(130.0f, 32.0f)))
         memory_.ConnectAsync(config_.connection);
+    ImGui::PopStyleColor();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Disconnect", ImVec2(130.0f, 32.0f)))
         memory_.Disconnect();
     ImGui::Spacing();
+    if (ImGui::Checkbox("Auto connect DMA", &config_.connection.connectOnStartup))
+        SaveConfig();
+
+    ImGui::Spacing();
     SectionTitle("Status", nullptr);
-    ImGui::TextColored(StateColour(status.state), "%s", StateName(status.state));
+    if (ImGui::BeginTable("##ConnectionStatus", 2, ImGuiTableFlags_SizingStretchProp))
+    {
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 78.0f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::TextDisabled("State");
+        ImGui::TableSetColumnIndex(1);
+        StatusBadge(StateName(status.state), StateColour(status.state));
+        if (status.processId)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextDisabled("PID");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::Text("%u", status.processId);
+        }
+        ImGui::EndTable();
+    }
     if (!status.message.empty() && status.message != StateName(status.state))
         ImGui::TextWrapped("%s", status.message.c_str());
-    if (status.processId)
-        ImGui::Text("PID: %u", status.processId);
     if (status.state == MemoryConnectionState::Connected && !worldSource_.InRaid())
         ImGui::TextDisabled("Waiting for raid data from GameWorld.");
+    EndCard();
+
     ImGui::Spacing();
+    BeginCard("##AppearanceCard");
     SectionTitle("Application appearance", nullptr);
     const char* fontNames[] = {"Segoe UI", "Arial", "Tahoma"};
     config_.window.fontIndex = std::clamp(config_.window.fontIndex, 0, 2);
-    ImGui::SetNextItemWidth(140.0f);
-    bool appearanceChanged = ImGui::Combo("Font", &config_.window.fontIndex, fontNames, IM_ARRAYSIZE(fontNames));
-    ImGui::SameLine();
-    appearanceChanged |= ImGui::Checkbox("Bold", &config_.window.fontBold);
-    ImGui::SetNextItemWidth(180.0f);
-    appearanceChanged |= ImGui::SliderFloat("Font Scale", &config_.window.textScale, 0.75f, 1.5f, "%.2fx");
+    bool appearanceChanged = false;
+    if (ImGui::BeginTable("##AppearanceControls", 2, ImGuiTableFlags_SizingStretchProp))
+    {
+        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 100.0f);
+        ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Font");
+        ImGui::TableSetColumnIndex(1);
+        ImGui::SetNextItemWidth(160.0f);
+        appearanceChanged |= ImGui::Combo("##ApplicationFont", &config_.window.fontIndex, fontNames, IM_ARRAYSIZE(fontNames));
+        ImGui::SameLine(0.0f, 18.0f);
+        appearanceChanged |= ImGui::Checkbox("Bold", &config_.window.fontBold);
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Font scale");
+        ImGui::TableSetColumnIndex(1);
+        appearanceChanged |= CompactSliderFloat("ApplicationFontScale", &config_.window.textScale, 0.75f, 1.5f, "%.2fx", 0.01f);
+        ImGui::EndTable();
+    }
     if (appearanceChanged)
         SaveConfig();
     if (!configMessage_.empty())
         ImGui::TextDisabled("%s", configMessage_.c_str());
+    EndCard();
 }
 
 void MainWindow::RenderOffsetsTab()
 {
     const MemoryStatus status = memory_.GetStatus();
-    SectionTitle("Saved offsets", "Connecting loads the saved file; updates are run manually.");
-    ImGui::TextWrapped("File: %s", RuntimeResolver::OffsetFilePath().c_str());
-    ImGui::Text("TypeInfoTable RVA: 0x%llX", static_cast<unsigned long long>(ArenaOffsets::Special::TypeInfoTableRva));
-    ImGui::Text("Unity version: %s", UnityOffsets::Version.empty() ? "not saved" : UnityOffsets::Version.c_str());
-    ImGui::Text("Unity transform layout: %s", UnityOffsets::NativeLayoutValidated ? "validated" : "not validated");
-    ImGui::Text("Parent indices offset: 0x%X", UnityOffsets::TransformHierarchy::Indices);
+    const bool connected = status.state == MemoryConnectionState::Connected;
+    const bool resolving = status.state == MemoryConnectionState::Resolving;
+    const bool coreOffsetsReady = ArenaOffsets::Special::TypeInfoTableRva != 0 && UnityOffsets::RuntimeValidated && UnityOffsets::NativeLayoutValidated;
+    std::error_code offsetFileError;
+    const bool savedProfilePresent = ArenaOffsets::Special::TypeInfoTableRva != 0 || std::filesystem::exists(RuntimeResolver::OffsetFilePath(), offsetFileError);
+
+    const char* offsetStatus = "Saved offsets not validated";
+    ImVec4 offsetStatusColour = StateColour(status.state);
+    if (connected)
+    {
+        offsetStatus = coreOffsetsReady ? "Offsets ready" : "Resolver required";
+        offsetStatusColour = coreOffsetsReady ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(1.0f, 0.72f, 0.24f, 1.0f);
+    }
+    else if (resolving)
+    {
+        offsetStatus = "Validating saved offsets";
+        offsetStatusColour = ImVec4(1.0f, 0.72f, 0.24f, 1.0f);
+    }
+
+    BeginCard("##SavedOffsetsCard");
+    SectionTitle("Saved offsets", "Connecting validates the saved profile; missing core offsets update automatically.");
+    StatusBadge(offsetStatus, offsetStatusColour);
     ImGui::Spacing();
+    ImGui::TextWrapped("File: %s", RuntimeResolver::OffsetFilePath().c_str());
+    if (ImGui::BeginTable("##SavedOffsetsValues", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    {
+        const auto valueRow = [](const char* label, const char* value)
+        {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextDisabled("%s", label);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::TextUnformatted(value);
+        };
+        valueRow("Arena build", gameBuildDetails_.empty() ? "not detected" : gameBuildDetails_.c_str());
+        char typeInfo[32]{};
+        if (ArenaOffsets::Special::TypeInfoTableRva)
+            std::snprintf(typeInfo, sizeof(typeInfo), "0x%llX", static_cast<unsigned long long>(ArenaOffsets::Special::TypeInfoTableRva));
+        else
+            std::snprintf(typeInfo, sizeof(typeInfo), "not resolved");
+        valueRow("TypeInfoTable RVA", typeInfo);
+        valueRow("Unity version", UnityOffsets::RuntimeValidated && !UnityOffsets::Version.empty() ? UnityOffsets::Version.c_str() : "not resolved");
+        valueRow("Unity transform", UnityOffsets::NativeLayoutValidated ? "validated" : "not validated");
+        valueRow("ADS sight layout", !connected
+                                          ? "not validated"
+                                          : (ArenaOffsets::Special::OpticLayoutResolved ? "resolved from metadata" : "update required / guarded fallback"));
+        char parentIndices[24]{};
+        std::snprintf(parentIndices, sizeof(parentIndices), "0x%X", UnityOffsets::TransformHierarchy::Indices);
+        valueRow("Parent indices", parentIndices);
+        ImGui::EndTable();
+    }
+    if (resolving)
+        ImGui::TextWrapped("Saved offsets are being checked against the running Arena process.");
+    else if (!connected && savedProfilePresent)
+        ImGui::TextWrapped("Saved offsets are present, but they have not been validated against a running Arena process. Connect DMA to validate them.");
+    else if (!connected)
+        ImGui::TextWrapped("No saved offset profile is loaded. Connect DMA and start an active match to create and validate one.");
+    else if (!coreOffsetsReady)
+        ImGui::TextWrapped("Core offsets are unavailable. Start an active match with remote players spawned; the resolver retries automatically every 20 seconds. You can also run it now below.");
+    EndCard();
+
+    ImGui::Spacing();
+    BeginCard("##OffsetUpdateCard");
     SectionTitle("Update", "Run inside an active match with remote players spawned.");
     ImGui::TextWrapped("The resolver samples live player bone Transform instances, validates the native hierarchy layout, and saves it to arena-offsets.json.");
     ImGui::BeginDisabled(status.state != MemoryConnectionState::Connected);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.72f, 0.13f, 0.16f, 1.0f));
     if (ImGui::Button("Update Offsets", ImVec2(175.0f, 34.0f)))
     {
         players_.Stop();
         camera_.Invalidate();
         memory_.UpdateOffsetsAsync();
     }
+    ImGui::PopStyleColor();
     ImGui::EndDisabled();
+    ImGui::SameLine();
     if (!status.message.empty())
-        ImGui::TextWrapped("Status: %s", status.message.c_str());
+        ImGui::TextDisabled("%s", status.message.c_str());
+    EndCard();
 }
 
 void MainWindow::RenderWaitingStatus(const MemoryStatus& status)
@@ -453,6 +757,8 @@ void MainWindow::RenderWaitingStatus(const MemoryStatus& status)
         waiting = "Waiting for Process";
     else if (status.state == MemoryConnectionState::Resolving)
         waiting = "Resolving Live Offsets";
+    else if (status.state == MemoryConnectionState::Connected && ArenaOffsets::Special::TypeInfoTableRva == 0)
+        waiting = "Runtime Resolver Required";
     const ImVec2 position = ImGui::GetWindowPos();
     const ImVec2 size = ImGui::GetWindowSize();
     const ImVec2 center(position.x + size.x * 0.5f, position.y + size.y * 0.5f);
@@ -461,7 +767,9 @@ void MainWindow::RenderWaitingStatus(const MemoryStatus& status)
     const bool connectionHint = status.state == MemoryConnectionState::Disconnected || status.state == MemoryConnectionState::Failed;
     if (connectionHint)
         DrawCenteredStatus(ImVec2(center.x, center.y + 42.0f * scale), SelectedFont(), 20.0f * scale, ImVec4(1, 1, 1, 1), "Connect from Settings menu -->");
-    const std::string detail = status.state == MemoryConnectionState::Connected ? players_.GetLastError() : status.message;
+    const std::string detail = status.state == MemoryConnectionState::Connected && ArenaOffsets::Special::TypeInfoTableRva == 0
+                                   ? "Start an active match with remote players. The resolver will retry automatically, or use Update Offsets."
+                                   : status.state == MemoryConnectionState::Connected ? players_.GetLastError() : status.message;
     if (!detail.empty())
         DrawCenteredStatus(ImVec2(center.x, center.y + (connectionHint ? 72.0f : 45.0f) * scale), SelectedFont(), 20.0f * scale, ImVec4(1, 1, 1, 1), detail.c_str());
 }
@@ -481,74 +789,38 @@ void MainWindow::RenderPlayersTab()
             localTeam = player.teamId;
             break;
         }
-    const auto countFor = [&](int team)
+    const auto isLocalSide = [localTeam](const PlayerSnapshot& player)
     {
-        return static_cast<int>(std::count_if(snapshots.begin(), snapshots.end(),
-                                              [team](const auto& p)
-                                              {
-                                                  return p.active && p.teamId == team;
-                                              }));
+        return player.local || (localTeam >= 0 && player.teamId == localTeam);
     };
     const int activePlayers = static_cast<int>(std::count_if(snapshots.begin(), snapshots.end(),
                                                              [](const auto& p)
                                                              {
                                                                  return p.active;
                                                              }));
-    const int assignedPlayers = static_cast<int>(std::count_if(snapshots.begin(), snapshots.end(),
-                                                               [](const auto& p)
-                                                               {
-                                                                   return p.active && p.teamId >= 0;
-                                                               }));
-    const int unknown = static_cast<int>(std::count_if(snapshots.begin(), snapshots.end(),
-                                                       [](const auto& p)
-                                                       {
-                                                           return p.active && p.teamId < 0;
-                                                       }));
-    const bool freeForAll = activePlayers > 0 && assignedPlayers == 0;
+    const int bluePlayers = static_cast<int>(std::count_if(snapshots.begin(), snapshots.end(),
+                                                           [&](const auto& player)
+                                                           {
+                                                               return player.active && isLocalSide(player);
+                                                           }));
+    const int redPlayers = activePlayers - bluePlayers;
     ImGui::TextColored(ImVec4(0.94f, 0.22f, 0.25f, 1.0f), ICON_FA_USERS "  PLAYER INFO");
     ImGui::SameLine();
-    if (freeForAll)
-        ImGui::TextDisabled("free for all | %d players", activePlayers);
-    else
-        ImGui::TextDisabled("%d players | %d awaiting team", activePlayers, unknown);
+    ImGui::TextDisabled("%d players | local side is always blue", activePlayers);
     ImGui::Separator();
     const float panelHeight = (std::max)(140.0f, ImGui::GetContentRegionAvail().y - 4.0f);
 
-    // Last Hero
-    if (freeForAll)
-    {
-        ImGui::BeginChild("##FreeForAllPanel", ImVec2(0.0f, panelHeight), true);
-        ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.20f, 1.0f), "LAST HERO / FREE FOR ALL  (%d)", activePlayers);
-        ImGui::Separator();
-        if (ImGui::BeginTable("##FreeForAllPlayers", 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
-        {
-            ImGui::TableSetupColumn("Player");
-            ImGui::TableHeadersRow();
-            for (const auto& player : snapshots)
-            {
-                if (!player.active)
-                    continue;
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                const ArenaTeams::Colour colour = player.local ? ArenaTeams::Colour{50, 205, 50} : ArenaTeams::DisplayColour(-1, false, player.isAI);
-                const std::string displayName = PlayerLabels::DisplayName(player);
-                ImGui::TextColored(ImVec4(colour.r / 255.0f, colour.g / 255.0f, colour.b / 255.0f, 1.0f), "%s%s", displayName.c_str(), player.local ? " (you)" : "");
-            }
-            ImGui::EndTable();
-        }
-        ImGui::EndChild();
-        return;
-    }
-
     if (ImGui::BeginTable("##Teams", 2, ImGuiTableFlags_SizingStretchSame))
     {
-        for (int team : {0, 6})
+        for (const bool blueSide : {false, true})
         {
             ImGui::TableNextColumn();
-            ImGui::PushID(team);
+            ImGui::PushID(blueSide ? 1 : 0);
             ImGui::BeginChild("##TeamPanel", ImVec2(0.0f, panelHeight), true);
-            const bool red = team == 0;
-            ImGui::TextColored(red ? ImVec4(0.96f, 0.25f, 0.29f, 1.0f) : ImVec4(0.27f, 0.59f, 1.0f, 1.0f), "TEAM %s  (%d)", red ? "RED" : "BLUE", countFor(team));
+            const ImVec4 headingColour = blueSide ? ImVec4(0.27f, 0.59f, 1.0f, 1.0f) : ImVec4(0.96f, 0.25f, 0.29f, 1.0f);
+            ImGui::TextColored(headingColour, "TEAM %s  (%d)", blueSide ? "BLUE" : "RED", blueSide ? bluePlayers : redPlayers);
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", blueSide ? "local team" : "opponents");
             ImGui::Separator();
             if (ImGui::BeginTable("##TeamPlayers", 1, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
             {
@@ -556,12 +828,11 @@ void MainWindow::RenderPlayersTab()
                 ImGui::TableHeadersRow();
                 for (const auto& player : snapshots)
                 {
-                    if (!player.active || player.teamId != team)
+                    if (!player.active || isLocalSide(player) != blueSide)
                         continue;
                     ImGui::TableNextRow();
                     ImGui::TableSetColumnIndex(0);
-                    const ArenaTeams::Colour colour =
-                        player.local ? ArenaTeams::Colour{50, 205, 50} : ArenaTeams::DisplayColour(player.teamId, localTeam >= 0 && player.teamId == localTeam, player.isAI);
+                    const ArenaTeams::Colour colour = ArenaTeams::RelativeColour(blueSide);
                     const std::string displayName = PlayerLabels::DisplayName(player);
                     ImGui::TextColored(ImVec4(colour.r / 255.0f, colour.g / 255.0f, colour.b / 255.0f, 1.0f), "%s%s", displayName.c_str(), player.local ? " (you)" : "");
                 }
@@ -576,69 +847,7 @@ void MainWindow::RenderPlayersTab()
 
 void MainWindow::RenderFuserTab()
 {
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(16.0f, 10.0f));
-    SectionTitle("Fuser window", nullptr);
-    ImGui::BeginDisabled(fuser_.IsRunning());
-    if (ImGui::Button("Start", ImVec2(120.0f, 30.0f)))
-    {
-        fuserPlacementPending_ = true;
-        fuser_.Start();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!fuser_.IsRunning());
-    if (ImGui::Button("Stop", ImVec2(120.0f, 30.0f)))
-    {
-        fuser_.Stop();
-        fuserWindowHandle_ = nullptr;
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextColored(fuser_.IsRunning() ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f), fuser_.IsRunning() ? "Running" : "Stopped");
-    if (ImGui::Checkbox("Start on launch", &config_.fuser.startOnLaunch))
-        SaveConfig();
-    ImGui::Spacing();
-    SectionTitle("Monitor", nullptr);
     const auto monitors = DisplayMonitors::Enumerate();
-    if (!monitors.empty())
-    {
-        config_.fuser.monitorIndex = std::clamp(config_.fuser.monitorIndex, 0, static_cast<int>(monitors.size()) - 1);
-        const std::string selectedMonitor = CompactMonitorLabel(monitors[config_.fuser.monitorIndex].label);
-        ImGui::SetNextItemWidth(410.0f);
-        if (ImGui::BeginCombo("##FuserMonitor", selectedMonitor.c_str()))
-        {
-            for (int index = 0; index < static_cast<int>(monitors.size()); ++index)
-            {
-                const std::string monitorLabel = CompactMonitorLabel(monitors[index].label);
-                if (ImGui::Selectable(monitorLabel.c_str(), index == config_.fuser.monitorIndex))
-                {
-                    config_.fuser.monitorIndex = index;
-                    fuserPlacementPending_ = true;
-                    SaveConfig();
-                }
-            }
-            ImGui::EndCombo();
-        }
-    }
-    else
-        ImGui::TextDisabled("No monitors detected.");
-    if (ImGui::Checkbox("Fullscreen", &config_.fuser.fullscreen))
-    {
-        fuserPlacementPending_ = true;
-        SaveConfig();
-    }
-    ImGui::SameLine(0.0f, 24.0f);
-    if (ImGui::Button("Refresh monitors", ImVec2(150.0f, 28.0f)))
-        fuserPlacementPending_ = true;
-    bool backgroundChanged = ImGui::Checkbox("Transparent", &config_.fuser.transparentBackground);
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::BeginDisabled(config_.fuser.transparentBackground);
-    backgroundChanged |= ImGui::ColorEdit3("##FuserBackgroundColour", config_.fuser.backgroundColor.data(), ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
-    ImGui::EndDisabled();
-    if (backgroundChanged)
-        SaveConfig();
-    ImGui::Spacing();
-    SectionTitle("PC Resolution (Game)", nullptr);
     const char* options[] = {"1920x1080", "2560x1440", "3440x1440", "3840x2160"};
     int resolution = 0;
     if (config_.fuser.viewportWidth == 2560 && config_.fuser.viewportHeight == 1440)
@@ -647,30 +856,124 @@ void MainWindow::RenderFuserTab()
         resolution = 2;
     else if (config_.fuser.viewportWidth == 3840 && config_.fuser.viewportHeight == 2160)
         resolution = 3;
-    ImGui::SetNextItemWidth(220.0f);
-    if (ImGui::Combo("##GamePcResolution", &resolution, options, IM_ARRAYSIZE(options)))
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f, 10.0f));
+    if (ImGui::BeginTable("##FuserColumns", 2, ImGuiTableFlags_SizingStretchSame))
     {
-        constexpr int widths[] = {1920, 2560, 3440, 3840};
-        constexpr int heights[] = {1080, 1440, 1440, 2160};
-        config_.fuser.viewportWidth = widths[resolution];
-        config_.fuser.viewportHeight = heights[resolution];
-        SaveConfig();
+        ImGui::TableNextColumn();
+        BeginCard("##FuserWindowCard", 178.0f);
+        SectionTitle("Fuser window", nullptr);
+        const float actionWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+        ImGui::BeginDisabled(fuser_.IsRunning());
+        if (ImGui::Button("Start", ImVec2(actionWidth, 31.0f)))
+        {
+            fuserPlacementPending_ = true;
+            fuser_.Start();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!fuser_.IsRunning());
+        if (ImGui::Button("Stop", ImVec2(actionWidth, 31.0f)))
+        {
+            fuser_.Stop();
+            fuserWindowHandle_ = nullptr;
+        }
+        ImGui::EndDisabled();
+        ImGui::TextDisabled("Status");
+        ImGui::SameLine();
+        StatusBadge(fuser_.IsRunning() ? "Running" : "Stopped",
+                    fuser_.IsRunning() ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f));
+        if (ImGui::Checkbox("Start on launch", &config_.fuser.startOnLaunch))
+            SaveConfig();
+        EndCard();
+
+        ImGui::TableNextColumn();
+        BeginCard("##FuserMonitorCard", 178.0f);
+        SectionTitle("Monitor", nullptr);
+        if (!monitors.empty())
+        {
+            config_.fuser.monitorIndex = std::clamp(config_.fuser.monitorIndex, 0, static_cast<int>(monitors.size()) - 1);
+            const std::string selectedMonitor = CompactMonitorLabel(monitors[config_.fuser.monitorIndex].label);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            if (ImGui::BeginCombo("##FuserMonitor", selectedMonitor.c_str()))
+            {
+                for (int index = 0; index < static_cast<int>(monitors.size()); ++index)
+                {
+                    const std::string monitorLabel = CompactMonitorLabel(monitors[index].label);
+                    if (ImGui::Selectable(monitorLabel.c_str(), index == config_.fuser.monitorIndex))
+                    {
+                        config_.fuser.monitorIndex = index;
+                        fuserPlacementPending_ = true;
+                        SaveConfig();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        else
+            ImGui::TextDisabled("No monitors detected.");
+        if (ImGui::Checkbox("Fullscreen", &config_.fuser.fullscreen))
+        {
+            fuserPlacementPending_ = true;
+            SaveConfig();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Refresh monitors"))
+            fuserPlacementPending_ = true;
+        bool backgroundChanged = ImGui::Checkbox("Transparent", &config_.fuser.transparentBackground);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(config_.fuser.transparentBackground);
+        backgroundChanged |= ImGui::ColorEdit3("##FuserBackgroundColour", config_.fuser.backgroundColor.data(), ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel);
+        ImGui::EndDisabled();
+        if (backgroundChanged)
+            SaveConfig();
+        EndCard();
+        ImGui::EndTable();
     }
+
     ImGui::Spacing();
-    SectionTitle("Render", nullptr);
-    bool renderChanged = ImGui::Checkbox("Show names", &config_.fuser.showNames);
-    ImGui::SameLine(0.0f, 24.0f);
-    renderChanged |= ImGui::Checkbox("Show skeleton", &config_.fuser.showSkeleton);
-    ImGui::SameLine(0.0f, 24.0f);
-    ImGui::SetNextItemWidth(130.0f);
-    renderChanged |= ImGui::SliderFloat("Scale", &config_.fuser.scale, 0.75f, 2.0f, "%.2fx");
+    BeginCard("##FuserOutputCard");
+    SectionTitle("Output and render", nullptr);
+    bool renderChanged = false;
+    if (ImGui::BeginTable("##FuserOutputColumns", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV))
+    {
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("PC Resolution (Game)");
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (ImGui::Combo("##GamePcResolution", &resolution, options, IM_ARRAYSIZE(options)))
+        {
+            constexpr int widths[] = {1920, 2560, 3440, 3840};
+            constexpr int heights[] = {1080, 1440, 1440, 2160};
+            config_.fuser.viewportWidth = widths[resolution];
+            config_.fuser.viewportHeight = heights[resolution];
+            SaveConfig();
+        }
+        ImGui::TextDisabled("Scale");
+        renderChanged |= CompactSliderFloat("FuserScale", &config_.fuser.scale, 0.75f, 2.0f, "%.2fx", 0.01f);
+
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled("Overlay elements");
+        if (ImGui::BeginTable("##FuserRenderOptions", 2, ImGuiTableFlags_SizingStretchSame))
+        {
+            ImGui::TableNextColumn();
+            renderChanged |= ImGui::Checkbox("Show names", &config_.fuser.showNames);
+            renderChanged |= ImGui::Checkbox("Draw fireport", &config_.fuser.drawFireport);
+            ImGui::TableNextColumn();
+            renderChanged |= ImGui::Checkbox("Show skeleton", &config_.fuser.showSkeleton);
+            renderChanged |= ImGui::Checkbox("Draw crosshair", &config_.fuser.drawCrosshair);
+            ImGui::EndTable();
+        }
+        ImGui::EndTable();
+    }
     if (renderChanged)
         SaveConfig();
+    EndCard();
     ImGui::PopStyleVar();
 }
 
 void MainWindow::RenderDevicesTab()
 {
+    const float pageButtonWidth = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2.0f) / 3.0f;
     const auto pageButton = [&](const char* icon, const char* label, DevicePage page)
     {
         const bool selected = devicePage_ == page;
@@ -680,7 +983,7 @@ void MainWindow::RenderDevicesTab()
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.14f, 0.17f, 1.0f));
         }
         const std::string text = std::string(icon) + "  " + label;
-        if (ImGui::Button(text.c_str(), ImVec2(180.0f, 38.0f)))
+        if (ImGui::Button(text.c_str(), ImVec2(pageButtonWidth, 38.0f)))
             devicePage_ = page;
         if (selected)
             ImGui::PopStyleColor(2);
@@ -693,6 +996,7 @@ void MainWindow::RenderDevicesTab()
     pageButton(ICON_FA_BUG, "Diagnostics", DevicePage::Diagnostics);
     ImGui::Separator();
     ImGui::Spacing();
+    BeginCard("##DevicePageCard");
 
     const InputDeviceType connectedType = inputDevice.GetConnectedType();
     SerialDeviceType selectedType = config_.device.type == SerialDeviceType::Ferrum ? SerialDeviceType::Ferrum : SerialDeviceType::Makcu;
@@ -763,20 +1067,23 @@ void MainWindow::RenderDevicesTab()
         if (ImGui::Button("Connect", ImVec2(150.0f, 32.0f)))
         {
             config_.device.type = selectedType;
-            if (selectedType == SerialDeviceType::Makcu)
-                makcu.Connect(config_.device.port.c_str());
-            else
-                ferrum.Connect(config_.device.port.c_str());
+            const bool deviceConnected = selectedType == SerialDeviceType::Makcu ? makcu.Connect(config_.device.port.c_str()) : ferrum.Connect(config_.device.port.c_str());
+            Log::WriteNotice(deviceConnected ? NoticeColour::Green : NoticeColour::Red,
+                             deviceConnected ? std::string(inputDevice.GetConnectedName()) + " connected on " + config_.device.port + "."
+                                             : std::string(selectedType == SerialDeviceType::Makcu ? "MAKCU" : "Ferrum") + " connection failed.");
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(!connected);
         if (ImGui::Button("Disconnect", ImVec2(150.0f, 32.0f)))
+        {
             inputDevice.Disconnect();
+            Log::WriteNotice(NoticeColour::White, "Input device disconnected.");
+        }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::TextColored(connected ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f), connected ? "%s connected" : "Disconnected",
-                           inputDevice.GetConnectedName());
+        const std::string connectionLabel = connected ? std::string(inputDevice.GetConnectedName()) + " connected" : "Disconnected";
+        StatusBadge(connectionLabel.c_str(), connected ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f));
         if (changed)
             SaveConfig();
     }
@@ -784,14 +1091,28 @@ void MainWindow::RenderDevicesTab()
     {
         bool changed = false;
         SectionTitle("Aim", nullptr);
-        changed |= ImGui::Checkbox("Enable", &config_.aim.enabled);
-        ImGui::SameLine(0.0f, 28.0f);
-        ImGui::TextUnformatted("Activation key");
-        ImGui::SameLine(0.0f, 10.0f);
         const std::string keyLabel = capturingAimKey_ ? "Press a key or mouse button..." : VirtualKeyName(config_.aim.activationKey);
-        ImGui::BeginDisabled(!memory_.KeyboardReady());
-        const bool beginKeyCapture = ImGui::Button(keyLabel.c_str(), ImVec2(250.0f, 30.0f));
-        ImGui::EndDisabled();
+        bool beginKeyCapture = false;
+        if (ImGui::BeginTable("##AimPrimaryControls", 2, ImGuiTableFlags_SizingStretchProp))
+        {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Enabled");
+            ImGui::TableSetColumnIndex(1);
+            changed |= ImGui::Checkbox("##AimEnabled", &config_.aim.enabled);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Activation key");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::BeginDisabled(!memory_.KeyboardReady());
+            beginKeyCapture = ImGui::Button(keyLabel.c_str(), ImVec2((std::min)(300.0f, ImGui::GetContentRegionAvail().x), 30.0f));
+            ImGui::EndDisabled();
+            ImGui::EndTable();
+        }
         if (beginKeyCapture)
         {
             capturingAimKey_ = true;
@@ -817,54 +1138,180 @@ void MainWindow::RenderDevicesTab()
         }
 
         ImGui::BeginDisabled(!config_.aim.enabled);
-        ImGui::SetNextItemWidth(340.0f);
-        changed |= ImGui::SliderFloat("Aim radius", &config_.aim.radiusPixels, 10.0f, 600.0f, "%.0f px");
-        ImGui::BeginDisabled(config_.aim.autoFire && !config_.aim.autoAimAssist);
-        ImGui::SetNextItemWidth(340.0f);
-        changed |= ImGui::SliderFloat("Aim strength", &config_.aim.strength, 0.01f, 1.0f, "%.2f");
-        ImGui::SetNextItemWidth(340.0f);
-        changed |= ImGui::SliderInt("Maximum step", &config_.aim.maxStepPixels, 1, 100, "%d px");
-        ImGui::EndDisabled();
+        if (ImGui::BeginTable("##AimTuningControls", 2, ImGuiTableFlags_SizingStretchProp))
+        {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Aim radius");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("AimRadius", &config_.aim.radiusPixels, 10.0f, 600.0f, "%.0f px", 1.0f);
+            ImGui::BeginDisabled(config_.aim.autoFire && !config_.aim.autoAimAssist);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Aim strength");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("AimStrength", &config_.aim.strength, 0.01f, 1.0f, "%.2f", 0.01f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Maximum step");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderInt("MaximumStep", &config_.aim.maxStepPixels, 1, 100, "%d px");
+            ImGui::EndDisabled();
+            ImGui::EndTable();
+        }
 
         ImGui::Spacing();
-        SectionTitle("Target bone", nullptr);
-        changed |= ImGui::Checkbox("Closest Bone", &config_.aim.closestBone);
-        ImGui::SameLine(0.0f, 28.0f);
-        ImGui::BeginDisabled(config_.aim.closestBone);
+        SectionTitle("Target selection", nullptr);
         config_.aim.targetBoneIndex = (std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1);
-        ImGui::SetNextItemWidth(280.0f);
-        changed |= ImGui::Combo("Fixed target bone", &config_.aim.targetBoneIndex, kAimBoneNames, IM_ARRAYSIZE(kAimBoneNames));
-        ImGui::EndDisabled();
-        changed |= ImGui::Checkbox("Fireport Aim", &config_.aim.fireportAim);
-        ImGui::BeginDisabled(!config_.aim.fireportAim);
-        changed |= ImGui::Checkbox("Auto Click", &config_.aim.autoFire);
-        ImGui::SameLine(0.0f, 28.0f);
-        ImGui::BeginDisabled(!config_.aim.autoFire);
+        int targetMode = static_cast<int>(config_.aim.targetMode);
         int autoClickMode = static_cast<int>(config_.aim.autoClickMode);
-        ImGui::SetNextItemWidth(120.0f);
-        if (ImGui::Combo("Fire Mode", &autoClickMode, kAutoClickModeNames, IM_ARRAYSIZE(kAutoClickModeNames)))
+        if (ImGui::BeginTable("##AimTargetControls", 2, ImGuiTableFlags_SizingStretchProp))
         {
-            config_.aim.autoClickMode = static_cast<AutoClickMode>(autoClickMode);
-            changed = true;
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Target mode");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth((std::min)(280.0f, ImGui::GetContentRegionAvail().x));
+            if (ImGui::Combo("##AimTargetMode", &targetMode, kAimTargetModeNames, IM_ARRAYSIZE(kAimTargetModeNames)))
+            {
+                config_.aim.targetMode = static_cast<AimTargetMode>(targetMode);
+                changed = true;
+            }
+            if (config_.aim.targetMode == AimTargetMode::FixedBone)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Bone");
+                ImGui::TableSetColumnIndex(1);
+                ImGui::SetNextItemWidth((std::min)(280.0f, ImGui::GetContentRegionAvail().x));
+                changed |= ImGui::Combo("##FixedTargetBone", &config_.aim.targetBoneIndex, kAimBoneNames, IM_ARRAYSIZE(kAimBoneNames));
+            }
+            else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
+            {
+                const auto zonePercentRow = [&](const char* label, const char* id, int& value, int& otherA, int& otherB)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(label);
+                    ImGui::TableSetColumnIndex(1);
+                    if (CompactSliderInt(id, &value, 0, 100, "%d%%"))
+                    {
+                        const int remainder = 100 - value;
+                        const int otherTotal = otherA + otherB;
+                        if (otherTotal > 0)
+                        {
+                            otherA = remainder * otherA / otherTotal;
+                            otherB = remainder - otherA;
+                        }
+                        else
+                        {
+                            otherA = remainder;
+                            otherB = 0;
+                        }
+                        changed = true;
+                    }
+                };
+                zonePercentRow("Head / neck", "HeadZonePercent", config_.aim.headZonePercent, config_.aim.centerZonePercent, config_.aim.lowerZonePercent);
+                zonePercentRow("Center body", "CenterZonePercent", config_.aim.centerZonePercent, config_.aim.headZonePercent, config_.aim.lowerZonePercent);
+                zonePercentRow("Legs / feet", "LowerZonePercent", config_.aim.lowerZonePercent, config_.aim.headZonePercent, config_.aim.centerZonePercent);
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Closeness bias");
+                ImGui::TableSetColumnIndex(1);
+                changed |= ImGui::Checkbox("Prefer the nearer zone", &config_.aim.zoneProximityBias);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Adjusts the zone roll so a body zone nearer to the fireport reference is more likely.");
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::TextDisabled("Base chance");
+                ImGui::TableSetColumnIndex(1);
+                const int zoneTotal = config_.aim.headZonePercent + config_.aim.centerZonePercent + config_.aim.lowerZonePercent;
+                if (zoneTotal > 0)
+                    ImGui::TextDisabled("Head %.0f%% | Center %.0f%% | Lower %.0f%%",
+                                        100.0f * static_cast<float>(config_.aim.headZonePercent) / static_cast<float>(zoneTotal),
+                                        100.0f * static_cast<float>(config_.aim.centerZonePercent) / static_cast<float>(zoneTotal),
+                                        100.0f * static_cast<float>(config_.aim.lowerZonePercent) / static_cast<float>(zoneTotal));
+                else
+                    ImGui::TextDisabled("All zero: nearest available zone");
+                if (config_.aim.lowerZonePercent == 0)
+                    ImGui::TextDisabled("Legs and feet are excluded.");
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Draw aim FOV");
+            ImGui::TableSetColumnIndex(1);
+            changed |= ImGui::Checkbox("##DrawAimFov", &config_.aim.drawFov);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Auto Click");
+            ImGui::TableSetColumnIndex(1);
+            changed |= ImGui::Checkbox("##AutoClick", &config_.aim.autoFire);
+            ImGui::BeginDisabled(!config_.aim.autoFire);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Fire mode");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth(150.0f);
+            if (ImGui::Combo("##FireMode", &autoClickMode, kAutoClickModeNames, IM_ARRAYSIZE(kAutoClickModeNames)))
+            {
+                config_.aim.autoClickMode = static_cast<AutoClickMode>(autoClickMode);
+                changed = true;
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Aim Assist");
+            ImGui::TableSetColumnIndex(1);
+            changed |= ImGui::Checkbox("##AimAssist", &config_.aim.autoAimAssist);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Auto hold buffer");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("AutoHoldBuffer", &config_.aim.autoFireHoldBufferPixels, 0.0f, 40.0f, "+%.0f px", 1.0f);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Auto fire starts within 6 px, then stays held within 6 px plus this buffer.");
+            ImGui::EndDisabled();
+            ImGui::EndTable();
         }
-        ImGui::SameLine(0.0f, 28.0f);
-        changed |= ImGui::Checkbox("Aim Assist", &config_.aim.autoAimAssist);
-        ImGui::SetNextItemWidth(280.0f);
-        changed |= ImGui::SliderFloat("Auto hold buffer", &config_.aim.autoFireHoldBufferPixels, 0.0f, 40.0f, "+%.0f px");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Auto fire starts within 6 px, then stays held within 6 px plus this buffer.");
-        ImGui::EndDisabled();
-        ImGui::EndDisabled();
 
         ImGui::Spacing();
         SectionTitle("Mouse calibration", nullptr);
         const bool ferrumSelected = selectedType == SerialDeviceType::Ferrum;
         float& calibrationX = ferrumSelected ? config_.device.ferrumMouseUnitsPerScreenPixelX : config_.device.makcuMouseUnitsPerScreenPixelX;
         float& calibrationY = ferrumSelected ? config_.device.ferrumMouseUnitsPerScreenPixelY : config_.device.makcuMouseUnitsPerScreenPixelY;
-        ImGui::SetNextItemWidth(280.0f);
-        changed |= ImGui::DragFloat("X units per pixel", &calibrationX, 0.001f, 0.001f, 5.0f, "%.4f");
-        ImGui::SetNextItemWidth(280.0f);
-        changed |= ImGui::DragFloat("Y units per pixel", &calibrationY, 0.001f, 0.001f, 5.0f, "%.4f");
+        if (ImGui::BeginTable("##MouseCalibrationControls", 2, ImGuiTableFlags_SizingStretchProp))
+        {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("X units per pixel");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("MouseCalibrationX", &calibrationX, 0.001f, 5.0f, "%.4f", 0.001f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Y units per pixel");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("MouseCalibrationY", &calibrationY, 0.001f, 5.0f, "%.4f", 0.001f);
+            ImGui::EndTable();
+        }
         if (ImGui::Button("Reset calibration"))
         {
             calibrationX = calibrationY = 1.0f;
@@ -878,9 +1325,11 @@ void MainWindow::RenderDevicesTab()
         ferrum.mouseUnitsPerScreenPixelY = config_.device.ferrumMouseUnitsPerScreenPixelY;
         const bool aimError = aim_.State() == AimState::MoveFailed || aim_.State() == AimState::AutoFireFailed || aim_.State() == AimState::DeviceDisconnected ||
                               aim_.State() == AimState::CameraUnavailable || aim_.State() == AimState::FireportUnavailable || aim_.State() == AimState::DmaKeyboardUnavailable;
-        ImGui::TextColored(aimError ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f), "Status: %s", aim_.StateText());
-        if (config_.aim.fireportAim)
-            ImGui::TextDisabled("Fireport: %s | %s", aim_.Fireport().StateText(), aim_.Fireport().Path());
+        ImGui::TextDisabled("Status");
+        ImGui::SameLine();
+        StatusBadge(aim_.StateText(), aimError ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f));
+        ImGui::TextDisabled("Aim reference: %s", aim_.Fireport().AimReferenceReady() ? "fireport" : "screen centre fallback");
+        ImGui::TextDisabled("Fireport: %s | %s", aim_.Fireport().StateText(), aim_.Fireport().Path());
         if (config_.aim.autoFire)
             ImGui::TextDisabled(
                 "Auto Click: %s | %s | assist: %s | distance %.1f px | hold buffer +%.0f px | actions %llu", AutoClickModeName(config_.aim.autoClickMode),
@@ -910,7 +1359,8 @@ void MainWindow::RenderDevicesTab()
         const std::string& error = showFerrum ? ferrumStatus.lastError : makcuStatus.lastError;
 
         SectionTitle("Device diagnostics", showFerrum ? "Ferrum controller" : "MAKCU controller");
-        ImGui::TextColored(connected ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f), connected ? "Connected" : "Disconnected");
+        StatusBadge(connected ? "Connected" : "Disconnected",
+                    connected ? ImVec4(0.24f, 0.90f, 0.38f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f));
         ImGui::Text("Port: %s", port.empty() ? "-" : port.c_str());
         ImGui::Text("Baud: %u", baud);
         ImGui::Text("Firmware: %s", firmware.empty() ? "-" : firmware.c_str());
@@ -934,13 +1384,21 @@ void MainWindow::RenderDevicesTab()
         ImGui::Spacing();
         SectionTitle("Aim state", nullptr);
         ImGui::Text("Enabled: %s", config_.aim.enabled ? "Yes" : "No");
-        ImGui::Text("Fireport aim: %s", config_.aim.fireportAim ? "Yes" : "No");
+        ImGui::Text("Aim reference: %s", aim_.Fireport().AimReferenceReady() ? "Fireport" : "Screen centre fallback");
+        ImGui::Text("Draw aim FOV: %s", config_.aim.drawFov ? "Yes" : "No");
+        ImGui::Text("Draw fireport: %s", config_.fuser.drawFireport ? "Yes" : "No");
+        ImGui::Text("Draw crosshair: %s", config_.fuser.drawCrosshair ? "Yes" : "No");
         ImGui::Text("Auto Click: %s%s | assist: %s | aligned: %s | holding: %s | actions: %llu", config_.aim.autoFire ? "Yes, " : "No",
                     config_.aim.autoFire ? AutoClickModeName(config_.aim.autoClickMode) : "", config_.aim.autoAimAssist ? "Yes" : "No", aim_.AutoAligned() ? "Yes" : "No",
                     aim_.AutoHolding() ? "Yes" : "No", static_cast<unsigned long long>(aim_.AutoHoldCount()));
         ImGui::Text("Activation: %s", VirtualKeyName(config_.aim.activationKey).c_str());
-        ImGui::Text("Target bone: %s",
-                    config_.aim.closestBone ? "Closest to crosshair" : kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
+        if (config_.aim.targetMode == AimTargetMode::FixedBone)
+            ImGui::Text("Target mode: Fixed bone (%s)", kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
+        else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
+            ImGui::Text("Target mode: Weighted zones (H %d / C %d / L %d)%s", config_.aim.headZonePercent, config_.aim.centerZonePercent, config_.aim.lowerZonePercent,
+                        config_.aim.zoneProximityBias ? " + closeness bias" : "");
+        else
+            ImGui::Text("Target mode: Closest bone");
         ImGui::Text("Camera: %s", camera_.Ready() ? "Ready" : "Unavailable");
         ImGui::Text("DMA keyboard: %s", memory_.KeyboardStatus().c_str());
         ImGui::Text("DMA key-state address: 0x%llX", static_cast<unsigned long long>(memory_.KeyboardAddress()));
@@ -949,6 +1407,7 @@ void MainWindow::RenderDevicesTab()
         ImGui::Text("Projected candidates: %d", aim_.ProjectedCandidates());
         ImGui::Text("Last movement: %d, %d", aim_.LastMoveX(), aim_.LastMoveY());
     }
+    EndCard();
 }
 
 void MainWindow::RenderDebugTab()
@@ -959,6 +1418,12 @@ void MainWindow::RenderDebugTab()
     const auto players = players_.GetPlayers();
     const double failureRate = status.readOperations ? 100.0 * static_cast<double>(status.readFailures) / static_cast<double>(status.readOperations) : 0.0;
 
+    if (ImGui::BeginTable("##DebugTopColumns", 2, ImGuiTableFlags_SizingStretchProp))
+    {
+        ImGui::TableSetupColumn("Connection", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+        ImGui::TableSetupColumn("Runtime", ImGuiTableColumnFlags_WidthStretch, 0.62f);
+        ImGui::TableNextColumn();
+        BeginCard("##DebugConnectionCard");
     SectionTitle("Live connection", "Current values update while the DMA worker runs.");
     if (ImGui::BeginTable("##DebugConnection", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
     {
@@ -981,9 +1446,18 @@ void MainWindow::RenderDebugTab()
         ImGui::EndTable();
     }
     ImGui::TextWrapped("Status: %s", status.message.c_str());
+        EndCard();
 
-    ImGui::Spacing();
+        ImGui::TableNextColumn();
+        BeginCard("##DebugRuntimeCard");
     SectionTitle("Resolved runtime", "Zero means that stage has not resolved yet.");
+    ImGui::Text("Application: MeatyArena %s", AppVersion::Number);
+    ImGui::Text("Arena build identity: %s", gameBuildDetails_.empty() ? "not detected" : gameBuildDetails_.c_str());
+    ImGui::Text("Unity runtime: %s", UnityOffsets::RuntimeValidated && !UnityOffsets::Version.empty() ? UnityOffsets::Version.c_str() : "not resolved");
+    ImGui::Text("Offset profile: %s", ArenaOffsets::Special::TypeInfoTableRva && UnityOffsets::RuntimeValidated && UnityOffsets::NativeLayoutValidated
+                                            ? "live validated"
+                                            : "resolver required");
+    ImGui::Text("ADS sight layout: %s", ArenaOffsets::Special::OpticLayoutResolved ? "metadata resolved" : "guarded fallback");
     if (ImGui::BeginTable("##DebugRuntime", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
     {
         const auto hexRow = [](const char* label, std::uint64_t value)
@@ -1004,13 +1478,24 @@ void MainWindow::RenderDebugTab()
         hexRow("Camera FOV", UnityOffsets::Camera::Fov);
         hexRow("Camera aspect", UnityOffsets::Camera::AspectRatio);
         hexRow("World address", worldSource_.WorldAddress());
-        hexRow("Camera address", camera_.Address());
+        hexRow("Active camera address", camera_.Address());
+        hexRow("FPS camera address", camera_.FpsAddress());
+        hexRow("Optic camera address", camera_.OpticAddress());
         hexRow("DMA keyboard address", memory_.KeyboardAddress());
         ImGui::EndTable();
     }
+    ImGui::Text("Camera source: %s | ADS: %s | optic zoom: %.2fx", camera_.UsingOptic() ? "Optic" : "FPS fallback", camera_.Ads() ? "Yes" : "No",
+                camera_.Magnification());
+    ImGui::TextWrapped("Optic state: %s", camera_.OpticStatus().c_str());
+    ImGui::Text("ADS offsets: aiming 0x%X | optics 0x%X | current sight 0x%X", ArenaOffsets::ProceduralWeaponAnimation::IsAiming,
+                ArenaOffsets::ProceduralWeaponAnimation::Optics, ArenaOffsets::OpticCameraManager::CurrentOpticSight);
     ImGui::TextWrapped("DMA keyboard: %s", memory_.KeyboardStatus().c_str());
+        EndCard();
+        ImGui::EndTable();
+    }
 
     ImGui::Spacing();
+    BeginCard("##DebugFireportCard");
     SectionTitle("Fireport aim", "Live local weapon transform used as the aim reference.");
     const auto& fireport = aim_.Fireport();
     ImGui::Text("State: %s | path: %s", fireport.StateText(), fireport.Path());
@@ -1029,8 +1514,10 @@ void MainWindow::RenderDebugTab()
                 ArenaOffsets::Player::PlayerBones);
     ImGui::Text("Firearm: fireport 0x%X | gun base 0x%X | firearms 0x%X", ArenaOffsets::FirearmController::Fireport, ArenaOffsets::FirearmController::GunBaseTransform,
                 ArenaOffsets::FirearmController::Firearms);
+    EndCard();
 
     ImGui::Spacing();
+    BeginCard("##DebugWorkersCard");
     SectionTitle("Workers", nullptr);
     ImGui::Text("Players: %llu | successful polls: %llu | failed polls: %llu | last poll: %.2f ms", static_cast<unsigned long long>(players.size()),
                 static_cast<unsigned long long>(players_.GetSuccessfulSamples()), static_cast<unsigned long long>(players_.GetFailedSamples()), players_.GetLastPollMs());
@@ -1073,15 +1560,19 @@ void MainWindow::RenderDebugTab()
         }
         ImGui::EndTable();
     }
+    EndCard();
 
     ImGui::Spacing();
-    SectionTitle("Event log", "This is also written to logs/meatyarena.log beside the executable.");
+    BeginCard("##DebugLogCard");
+    SectionTitle("Event log", "This is also written to logs/meatyarena.log in the application folder.");
     ImGui::Checkbox("Auto-scroll", &debugAutoScroll_);
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_COPY "  Copy diagnostics"))
     {
         std::ostringstream report;
-        report << "MeatyArena " << AppVersion::Number << " diagnostics\nState: " << StateName(status.state) << "\nStatus: " << status.message << "\nPID: " << status.processId
+        report << "MeatyArena " << AppVersion::Number << " diagnostics\nArena build: " << (gameBuildDetails_.empty() ? "not detected" : gameBuildDetails_)
+               << "\nUnity runtime: " << (UnityOffsets::RuntimeValidated && !UnityOffsets::Version.empty() ? UnityOffsets::Version : "not resolved")
+               << "\nState: " << StateName(status.state) << "\nStatus: " << status.message << "\nPID: " << status.processId
                << "\nGameAssembly: 0x" << std::hex << std::uppercase << status.moduleBase << " size 0x" << status.moduleSize << "\nTypeInfoTable RVA: 0x"
                << ArenaOffsets::Special::TypeInfoTableRva << "\nReads: " << std::dec << status.readOperations << " (" << status.readFailures << " failures)\n";
         report << "\nPlayers:\n";
@@ -1115,6 +1606,7 @@ void MainWindow::RenderDebugTab()
             ImGui::SetScrollHereY(1.0f);
     }
     ImGui::EndChild();
+    EndCard();
 }
 
 void MainWindow::RenderFuserOutput()
@@ -1179,7 +1671,8 @@ void MainWindow::RenderFuserOutput()
         std::snprintf(fpsText, sizeof(fpsText), "FPS %.1f", fuserOutputFps_);
         const ImVec2 fpsSize = ImGui::CalcTextSize(fpsText);
         draw->AddText(ImVec2(origin.x + size.x - fpsSize.x - 12.0f, origin.y + 10.0f), IM_COL32(240, 240, 238, 220), fpsText);
-        if (!worldSource_.InRaid() || !camera_.Ready())
+        const bool liveProjection = worldSource_.InRaid() && camera_.Ready();
+        if (!liveProjection)
         {
             const char* inactive = "Window inactive";
             ImFont* font = ImGui::GetFont();
@@ -1188,7 +1681,72 @@ void MainWindow::RenderFuserOutput()
             draw->AddText(font, fontSize, ImVec2(origin.x + (size.x - textSize.x) * 0.5f, origin.y + 12.0f), IM_COL32(240, 240, 238, 255), inactive);
         }
         else
+        {
             FuserDrawing::DrawPlayers(*draw, origin, size, camera_, players_.GetPlayers(), config_.fuser);
+
+            const float sourceWidth = static_cast<float>(config_.fuser.viewportWidth);
+            const float sourceHeight = static_cast<float>(config_.fuser.viewportHeight);
+            const float scaleX = sourceWidth > 0.0f ? size.x / sourceWidth : 1.0f;
+            const float scaleY = sourceHeight > 0.0f ? size.y / sourceHeight : 1.0f;
+            const float overlayScale = (scaleX + scaleY) * 0.5f;
+            Unity::Vector2 aimPoint{sourceWidth * 0.5f, sourceHeight * 0.5f};
+            if (aim_.Fireport().AimReferenceReady())
+                aimPoint = aim_.Fireport().AimReference();
+            const ImVec2 aimScreen(origin.x + aimPoint.x * scaleX, origin.y + aimPoint.y * scaleY);
+
+            if (config_.aim.enabled && config_.aim.drawFov)
+                draw->AddCircle(aimScreen, config_.aim.radiusPixels * overlayScale, IM_COL32(245, 65, 72, 210), 96, 1.5f);
+
+            if (config_.fuser.drawFireport && aim_.Fireport().AimReferenceReady())
+            {
+                const ImU32 fireportColour = IM_COL32(55, 225, 225, 235);
+                Unity::Vector2 barrelPoint{};
+                if (camera_.WorldToScreen(aim_.Fireport().Origin(), barrelPoint, sourceWidth, sourceHeight))
+                {
+                    const ImVec2 barrelScreen(origin.x + barrelPoint.x * scaleX, origin.y + barrelPoint.y * scaleY);
+                    draw->AddLine(barrelScreen, aimScreen, fireportColour, 1.75f);
+                    draw->AddCircleFilled(barrelScreen, 2.5f, fireportColour);
+                }
+            }
+
+            if (config_.fuser.drawCrosshair)
+            {
+                constexpr float CrosshairGap = 3.0f;
+                constexpr float CrosshairArmLength = 8.0f;
+                constexpr float CrosshairThickness = 1.5f;
+                const ImU32 crosshairColour = IM_COL32(245, 245, 242, 235);
+                const float outer = CrosshairGap + CrosshairArmLength;
+                draw->AddLine(ImVec2(aimScreen.x - outer, aimScreen.y), ImVec2(aimScreen.x - CrosshairGap, aimScreen.y), crosshairColour, CrosshairThickness);
+                draw->AddLine(ImVec2(aimScreen.x + CrosshairGap, aimScreen.y), ImVec2(aimScreen.x + outer, aimScreen.y), crosshairColour, CrosshairThickness);
+                draw->AddLine(ImVec2(aimScreen.x, aimScreen.y - outer), ImVec2(aimScreen.x, aimScreen.y - CrosshairGap), crosshairColour, CrosshairThickness);
+                draw->AddLine(ImVec2(aimScreen.x, aimScreen.y + CrosshairGap), ImVec2(aimScreen.x, aimScreen.y + outer), crosshairColour, CrosshairThickness);
+            }
+
+            if (config_.aim.enabled)
+            {
+                char targetMode[96]{};
+                if (config_.aim.targetMode == AimTargetMode::FixedBone)
+                    std::snprintf(targetMode, sizeof(targetMode), "Fixed: %s",
+                                  kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
+                else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
+                    std::snprintf(targetMode, sizeof(targetMode), "Zones H%d/C%d/L%d%s", config_.aim.headZonePercent, config_.aim.centerZonePercent,
+                                  config_.aim.lowerZonePercent, config_.aim.zoneProximityBias ? " +near" : "");
+                else
+                    std::snprintf(targetMode, sizeof(targetMode), "%s", AimTargetModeName(config_.aim.targetMode));
+                char settings[192]{};
+                if (config_.aim.autoFire)
+                    std::snprintf(settings, sizeof(settings), "FOV %.0f px | %s | Auto Fire %s, Assist %s", config_.aim.radiusPixels, targetMode,
+                                  AutoClickModeName(config_.aim.autoClickMode), config_.aim.autoAimAssist ? "On" : "Off");
+                else
+                    std::snprintf(settings, sizeof(settings), "FOV %.0f px | %s | Auto Fire Off", config_.aim.radiusPixels, targetMode);
+                const ImVec2 settingsSize = ImGui::CalcTextSize(settings);
+                const ImVec2 settingsPos(origin.x + (size.x - settingsSize.x) * 0.5f, origin.y + 10.0f);
+                draw->AddRectFilled(ImVec2(settingsPos.x - 8.0f, settingsPos.y - 4.0f), ImVec2(settingsPos.x + settingsSize.x + 8.0f, settingsPos.y + settingsSize.y + 4.0f),
+                                    IM_COL32(8, 10, 11, 185), 5.0f);
+                draw->AddText(settingsPos, IM_COL32(240, 240, 238, 235), settings);
+            }
+        }
+        DrawNotice(*draw, origin, size);
         draw->PopClipRect();
     }
     ImGui::End();

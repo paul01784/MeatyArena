@@ -85,13 +85,13 @@ namespace UnityOffsets
     } // namespace ManagedArray
     namespace TransformAccess
     {
-        inline std::uint32_t Hierarchy = 0x38;
-        inline std::uint32_t Index = 0x40;
+        inline std::uint32_t Hierarchy = 0x50;
+        inline std::uint32_t Index = 0x58;
     } // namespace TransformAccess
     namespace TransformHierarchy
     {
-        inline std::uint32_t Vertices = 0x68;
-        inline std::uint32_t Indices = 0x10;
+        inline std::uint32_t Vertices = 0x40;
+        inline std::uint32_t Indices = 0x68;
         inline std::uint32_t WorldPosition = 0xA0;
         inline std::uint32_t WorldRotation = 0xB0;
     } // namespace TransformHierarchy
@@ -188,6 +188,28 @@ namespace ArenaOffsets
     namespace ProceduralWeaponAnimation
     {
         inline std::uint32_t HandsContainer = 0x38;
+        inline std::uint32_t IsAiming = 0x15D;
+        inline std::uint32_t Optics = 0x198;
+    }
+    namespace SightNBone
+    {
+        inline std::uint32_t Mod = 0x10;
+        inline std::uint32_t Bone = 0x18;
+    }
+    namespace SightComponent
+    {
+        inline std::uint32_t Template = 0x20;
+        inline std::uint32_t ScopeSelectedModes = 0x30;
+        inline std::uint32_t SelectedScope = 0x38;
+        inline std::uint32_t ScopeZoomValue = 0x3C;
+    }
+    namespace SightInterface
+    {
+        inline std::uint32_t Zooms = 0x1F0;
+    }
+    namespace OpticSight
+    {
+        inline std::uint32_t ScopeTransform = 0x48;
     }
     namespace PlayerSpring
     {
@@ -209,19 +231,20 @@ namespace ArenaOffsets
     {
         inline std::uint32_t OpticCameraManager = 0x10;
         inline std::uint32_t Camera = 0x68;
-        inline std::uint32_t GetInstanceRva = 0x1DDC7F0;
+        inline std::uint32_t GetInstanceRva = 0x1DDCBD0;
     } 
     namespace OpticCameraManager
     {
         inline std::uint32_t Camera = 0x70;
+        inline std::uint32_t CurrentOpticSight = 0x78;
     }
 } // namespace ArenaOffsets
 
 namespace UnityOffsets
 {
     inline std::string Version = "2018.3.0a1";
-    inline std::uint32_t AllCamerasRva = 0x1DA30C0;
-    inline std::uint32_t GameObjectManagerRva = 0x1DF0B70;
+    inline std::uint32_t AllCamerasRva = 0x1DA70C0;
+    inline std::uint32_t GameObjectManagerRva = 0x1DF4B70;
     inline bool RuntimeValidated = false;
     inline bool NativeLayoutValidated = false;
     namespace AllCameras
@@ -232,8 +255,8 @@ namespace UnityOffsets
     }
     namespace Camera
     {
-        inline std::uint32_t ViewMatrix = 0x80;
-        inline std::uint32_t Fov = 0x180;
+        inline std::uint32_t ViewMatrix = 0x90;
+        inline std::uint32_t Fov = 0x190;
         inline std::uint32_t AspectRatio = 0x4F0;
     } 
 
@@ -252,7 +275,7 @@ namespace UnityOffsets
     {
         inline std::uint32_t ObjectClass = 0;
         inline std::uint32_t Components = 0;
-        inline std::uint32_t Name = 0x60;
+        inline std::uint32_t Name = 0x70;
     }
     namespace Component
     {
@@ -280,8 +303,9 @@ namespace ArenaOffsets
 {
     namespace Special
     {
-        inline std::uint64_t TypeInfoTableRva = 0x8DB1F70;
+        inline std::uint64_t TypeInfoTableRva = 0x8DB1F68;
         inline std::uint32_t GamePlayerOwnerTypeIndex = 0x377B;
+        inline bool OpticLayoutResolved = false;
     }
     namespace Player
     {
@@ -299,5 +323,5 @@ namespace UnityOffsets
 {
     // Discovered by the AllCameras fallback
     inline std::uint32_t GoObjectClass = 0;
-    inline std::uint32_t GoName = 0x60;
+    inline std::uint32_t GoName = 0x70;
 } // namespace UnityOffsets

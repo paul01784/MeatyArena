@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
 
 namespace
@@ -37,6 +38,28 @@ namespace
     {
         return name == "single" ? AutoClickMode::Single : AutoClickMode::Auto;
     }
+
+    const char* AimTargetModeName(AimTargetMode mode)
+    {
+        switch (mode)
+        {
+        case AimTargetMode::FixedBone:
+            return "fixedBone";
+        case AimTargetMode::WeightedZones:
+            return "weightedZones";
+        default:
+            return "closestBone";
+        }
+    }
+
+    AimTargetMode ParseAimTargetMode(const std::string& name)
+    {
+        if (name == "fixedBone")
+            return AimTargetMode::FixedBone;
+        if (name == "weightedZones")
+            return AimTargetMode::WeightedZones;
+        return AimTargetMode::ClosestBone;
+    }
 } // namespace
 
 ConfigStore::ConfigStore(std::filesystem::path path) : path_(std::move(path))
@@ -61,6 +84,7 @@ bool ConfigStore::Load(AppConfig& config, std::string& error) const
         config.connection.memoryMapPath = connection.value("memoryMapPath", config.connection.memoryMapPath);
         config.connection.useMemoryMap = connection.value("useMemoryMap", config.connection.useMemoryMap);
         config.connection.debugOutput = connection.value("debugOutput", config.connection.debugOutput);
+        config.connection.connectOnStartup = connection.value("connectOnStartup", config.connection.connectOnStartup);
         config.connection.waitForProcessSeconds = connection.value("waitForProcessSeconds", config.connection.waitForProcessSeconds);
 
         const auto& players = root.value("players", nlohmann::json::object());
@@ -73,6 +97,8 @@ bool ConfigStore::Load(AppConfig& config, std::string& error) const
         config.fuser.startOnLaunch = fuser.value("startOnLaunch", config.fuser.startOnLaunch);
         config.fuser.showNames = fuser.value("showNames", config.fuser.showNames);
         config.fuser.showSkeleton = fuser.value("showSkeleton", config.fuser.showSkeleton);
+        config.fuser.drawFireport = fuser.value("drawFireport", config.fuser.drawFireport);
+        config.fuser.drawCrosshair = fuser.value("drawCrosshair", config.fuser.drawCrosshair);
         config.fuser.scale = fuser.value("scale", config.fuser.scale);
         config.fuser.transparentBackground = fuser.value("transparentBackground", config.fuser.transparentBackground);
         config.fuser.backgroundColor = fuser.value("backgroundColor", config.fuser.backgroundColor);
@@ -92,7 +118,7 @@ bool ConfigStore::Load(AppConfig& config, std::string& error) const
 
         const auto& aim = root.value("aim", nlohmann::json::object());
         config.aim.enabled = aim.value("enabled", config.aim.enabled);
-        config.aim.fireportAim = aim.value("fireportAim", config.aim.fireportAim);
+        config.aim.drawFov = aim.value("drawFov", config.aim.drawFov);
         config.aim.autoFire = aim.value("autoFire", config.aim.autoFire);
         config.aim.autoClickMode = ParseAutoClickMode(aim.value("autoClickMode", std::string(AutoClickModeName(config.aim.autoClickMode))));
         config.aim.autoFireHoldBufferPixels = aim.value("autoFireHoldBufferPixels", config.aim.autoFireHoldBufferPixels);
@@ -101,8 +127,15 @@ bool ConfigStore::Load(AppConfig& config, std::string& error) const
         config.aim.radiusPixels = aim.value("radiusPixels", config.aim.radiusPixels);
         config.aim.strength = aim.value("strength", config.aim.strength);
         config.aim.maxStepPixels = aim.value("maxStepPixels", config.aim.maxStepPixels);
-        config.aim.closestBone = aim.value("closestBone", config.aim.closestBone);
+        if (aim.contains("targetMode"))
+            config.aim.targetMode = ParseAimTargetMode(aim.value("targetMode", std::string(AimTargetModeName(config.aim.targetMode))));
+        else
+            config.aim.targetMode = aim.value("closestBone", true) ? AimTargetMode::ClosestBone : AimTargetMode::FixedBone;
         config.aim.targetBoneIndex = aim.value("targetBoneIndex", config.aim.targetBoneIndex);
+        config.aim.headZonePercent = (std::clamp)(aim.value("headZonePercent", config.aim.headZonePercent), 0, 100);
+        config.aim.centerZonePercent = (std::clamp)(aim.value("centerZonePercent", config.aim.centerZonePercent), 0, 100);
+        config.aim.lowerZonePercent = (std::clamp)(aim.value("lowerZonePercent", config.aim.lowerZonePercent), 0, 100);
+        config.aim.zoneProximityBias = aim.value("zoneProximityBias", config.aim.zoneProximityBias);
 
         const auto& window = root.value("window", nlohmann::json::object());
         config.window.width = window.value("width", config.window.width);
@@ -133,11 +166,14 @@ bool ConfigStore::Save(const AppConfig& config, std::string& error) const
                               {"memoryMapPath", config.connection.memoryMapPath},
                               {"useMemoryMap", config.connection.useMemoryMap},
                               {"debugOutput", config.connection.debugOutput},
+                              {"connectOnStartup", config.connection.connectOnStartup},
                               {"waitForProcessSeconds", config.connection.waitForProcessSeconds}};
         root["players"] = {{"pollIntervalMs", config.players.pollIntervalMs}, {"showInactive", config.players.showInactive}};
         root["fuser"] = {{"startOnLaunch", config.fuser.startOnLaunch},
                          {"showNames", config.fuser.showNames},
                          {"showSkeleton", config.fuser.showSkeleton},
+                         {"drawFireport", config.fuser.drawFireport},
+                         {"drawCrosshair", config.fuser.drawCrosshair},
                          {"scale", config.fuser.scale},
                          {"transparentBackground", config.fuser.transparentBackground},
                          {"backgroundColor", config.fuser.backgroundColor},
@@ -153,7 +189,7 @@ bool ConfigStore::Save(const AppConfig& config, std::string& error) const
                           {"ferrumMouseUnitsPerScreenPixelX", config.device.ferrumMouseUnitsPerScreenPixelX},
                           {"ferrumMouseUnitsPerScreenPixelY", config.device.ferrumMouseUnitsPerScreenPixelY}};
         root["aim"] = {{"enabled", config.aim.enabled},
-                       {"fireportAim", config.aim.fireportAim},
+                       {"drawFov", config.aim.drawFov},
                        {"autoFire", config.aim.autoFire},
                        {"autoClickMode", AutoClickModeName(config.aim.autoClickMode)},
                        {"autoFireHoldBufferPixels", config.aim.autoFireHoldBufferPixels},
@@ -162,8 +198,13 @@ bool ConfigStore::Save(const AppConfig& config, std::string& error) const
                        {"radiusPixels", config.aim.radiusPixels},
                        {"strength", config.aim.strength},
                        {"maxStepPixels", config.aim.maxStepPixels},
-                       {"closestBone", config.aim.closestBone},
-                       {"targetBoneIndex", config.aim.targetBoneIndex}};
+                       {"targetMode", AimTargetModeName(config.aim.targetMode)},
+                       {"closestBone", config.aim.targetMode == AimTargetMode::ClosestBone},
+                       {"targetBoneIndex", config.aim.targetBoneIndex},
+                       {"headZonePercent", config.aim.headZonePercent},
+                       {"centerZonePercent", config.aim.centerZonePercent},
+                       {"lowerZonePercent", config.aim.lowerZonePercent},
+                       {"zoneProximityBias", config.aim.zoneProximityBias}};
         root["window"] = {{"width", config.window.width},         {"height", config.window.height},
                           {"alpha", config.window.alpha},         {"monitorIndex", config.window.monitorIndex},
                           {"fontIndex", config.window.fontIndex}, {"fontBold", config.window.fontBold},

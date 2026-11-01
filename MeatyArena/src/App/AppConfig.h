@@ -17,12 +17,20 @@ enum class AutoClickMode
     Auto
 };
 
+enum class AimTargetMode
+{
+    ClosestBone,
+    FixedBone,
+    WeightedZones
+};
+
 struct ConnectionConfig
 {
     std::string deviceUri = "fpga://algo=0";
     std::string memoryMapPath = "mmap.txt";
     bool useMemoryMap = true;
     bool debugOutput = false;
+    bool connectOnStartup = false;
     int waitForProcessSeconds = 15;
 };
 
@@ -37,6 +45,8 @@ struct FuserConfig
     bool startOnLaunch = false;
     bool showNames = true;
     bool showSkeleton = true;
+    bool drawFireport = true;
+    bool drawCrosshair = true;
     float scale = 1.0f;
     bool transparentBackground = false;
     std::array<float, 3> backgroundColor = {0.0f, 0.0f, 0.0f};
@@ -60,7 +70,7 @@ struct DeviceConfig
 struct AimConfig
 {
     bool enabled = false;
-    bool fireportAim = true;
+    bool drawFov = true;
     bool autoFire = false;
     AutoClickMode autoClickMode = AutoClickMode::Auto;
     float autoFireHoldBufferPixels = 10.0f;
@@ -69,8 +79,12 @@ struct AimConfig
     float radiusPixels = 30.0f;
     float strength = 0.1f;
     int maxStepPixels = 5;
-    bool closestBone = true;
+    AimTargetMode targetMode = AimTargetMode::ClosestBone;
     int targetBoneIndex = 0;
+    int headZonePercent = 20;
+    int centerZonePercent = 75;
+    int lowerZonePercent = 5;
+    bool zoneProximityBias = true;
 };
 
 struct WindowConfig
@@ -86,7 +100,7 @@ struct WindowConfig
 
 struct AppConfig
 {
-    static constexpr int CurrentVersion = 11;
+    static constexpr int CurrentVersion = 15;
 
     ConnectionConfig connection;
     PlayersConfig players;

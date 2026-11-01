@@ -52,6 +52,10 @@ public:
     {
         return forward_;
     }
+    const Unity::Vector3& Endpoint() const
+    {
+        return endpoint_;
+    }
     std::uint64_t LocalPlayer() const
     {
         return localPlayer_;
@@ -81,6 +85,7 @@ private:
     const char* path_ = nullptr;
     Unity::Vector3 origin_{};
     Unity::Vector3 forward_{};
+    Unity::Vector3 endpoint_{};
     Unity::Vector2 aimReference_{};
     int consecutiveReadFailures_ = 0;
     std::chrono::steady_clock::time_point nextRefresh_{};

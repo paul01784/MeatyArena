@@ -78,8 +78,16 @@ private:
     std::string cameraError_;
     std::chrono::steady_clock::time_point nextCameraPoll_{};
     std::uint64_t lastLocalPlayerAddress_ = 0;
+    std::uint64_t lastLocalPwaAddress_ = 0;
+    std::uint64_t lastLocalHandsAddress_ = 0;
+    bool localRuntimeIdentityReady_ = false;
     bool lastInRaid_ = false;
     bool automaticOffsetUpdateAttempted_ = false;
+    std::chrono::steady_clock::time_point nextCoreOffsetRetry_{};
+    std::uint64_t buildIdentityModuleBase_ = 0;
+    std::string gameBuildId_;
+    std::string gameBuildDetails_;
+    std::string appliedWindowTitle_;
     std::vector<std::string> serialPorts_;
     std::string configMessage_;
     Panel activePanel_ = Panel::None;

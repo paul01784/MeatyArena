@@ -84,6 +84,8 @@ namespace Unity
             nextArrayRefreshAt_ = {};
             nextGroupRefreshAt_ = {};
             nextBuildAttemptAt_ = {};
+            nextLiveReadAt_ = {};
+            consecutiveLiveReadFailures_ = 0;
         }
 
     private:
@@ -118,5 +120,7 @@ namespace Unity
         std::chrono::steady_clock::time_point nextArrayRefreshAt_{};
         std::chrono::steady_clock::time_point nextGroupRefreshAt_{};
         std::chrono::steady_clock::time_point nextBuildAttemptAt_{};
+        std::chrono::steady_clock::time_point nextLiveReadAt_{};
+        std::uint8_t consecutiveLiveReadFailures_ = 0;
     };
 }

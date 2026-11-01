@@ -29,7 +29,7 @@ namespace
 
     bool ReadTransformWorld(const MemoryClient& memory, std::uint64_t verticesAddress, std::uint64_t indicesAddress, std::int32_t index, Unity::Vector3& result)
     {
-        if (!Unity::IsValidAddress(verticesAddress) || !Unity::IsValidAddress(indicesAddress) || index < 0 || index > 128000)
+        if (!Unity::IsValidAddress(verticesAddress) || !Unity::IsValidAddress(indicesAddress) || index < 0 || index > 8192)
             return false;
         const auto count = static_cast<std::size_t>(index) + 1;
         std::vector<Unity::TrsX> vertices(count);
@@ -59,7 +59,7 @@ bool WorldSource::ResolveWorld(std::string& error)
     using namespace ArenaOffsets;
     if (Special::TypeInfoTableRva == 0)
     {
-        error = "TypeInfoTableRva is 0";
+        error = "Runtime offsets are unavailable. Start an active match; the resolver will retry automatically, or run Update Offsets.";
         return false;
     }
     const auto base = memory_.GetStatus().moduleBase;

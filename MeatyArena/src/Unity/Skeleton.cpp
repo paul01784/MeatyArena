@@ -19,6 +19,8 @@ namespace
 {
     constexpr auto SkeletonPointerRefreshInterval = std::chrono::milliseconds(500);
     constexpr auto SkeletonBuildRetryInterval = std::chrono::milliseconds(100);
+    constexpr auto FailedSkeletonReadRetryInterval = std::chrono::milliseconds(250);
+    constexpr std::int32_t MaximumTransformIndex = 8192;
 
     bool Pointer(const MemoryClient& memory, std::uint64_t address, std::uint64_t& value, bool uncached = false)
     {
@@ -60,7 +62,7 @@ namespace
             return false;
         result.sawHierarchy = true;
         std::int32_t index = -1;
-        if (!memory.TryRead(current + layout.index, index, true) || index < 0 || index > 128000)
+        if (!memory.TryRead(current + layout.index, index, true) || index < 0 || index > MaximumTransformIndex)
             return false;
         result.sawIndex = true;
         std::uint64_t vertices = 0, indices = 0;
@@ -192,8 +194,21 @@ bool Unity::ResolveTransformAccess(const MemoryClient& memory, std::uint64_t can
                                        UnityOffsets::TransformHierarchy::Vertices,
                                        UnityOffsets::TransformHierarchy::Indices,
                                        UnityOffsets::TransformHierarchy::WorldPosition != 0};
-        if (TryLayout(memory, candidate, resolved, result))
-            return true;
+        std::uint64_t current = candidate;
+        for (int depth = 0; depth < 4 && IsValidAddress(current); ++depth)
+        {
+            if (TryLayout(memory, current, resolved, result))
+                return true;
+            std::uint64_t inner = 0;
+            if (!Pointer(memory, current + 0x10, inner, true) || inner == current)
+                break;
+            current = inner;
+        }
+
+        // Once the resolver has validated the native ABI, a failure here is a
+        // stale/destroyed transform. Do not launch the expensive adaptive scan
+        // from the realtime bone loop.
+        return false;
     }
 
     std::optional<TransformLayout> cached;
@@ -272,6 +287,8 @@ bool Unity::Skeleton::Initialize(std::uint64_t player)
         prepared_ = false;
         nextGroupRefreshAt_ = {};
         nextBuildAttemptAt_ = {};
+        nextLiveReadAt_ = {};
+        consecutiveLiveReadFailures_ = 0;
     }
     nextArrayRefreshAt_ = now + SkeletonPointerRefreshInterval;
     stage_ = 5;
@@ -419,6 +436,8 @@ bool Unity::Skeleton::PrepareBones(std::vector<MemoryClient::ScatterEntry>& read
     if (!IsValidAddress(array_))
         return false;
     const auto now = std::chrono::steady_clock::now();
+    if (now < nextLiveReadAt_)
+        return false;
     if (!cacheReady_)
     {
         if (now < nextBuildAttemptAt_)
@@ -466,8 +485,6 @@ bool Unity::Skeleton::FinishBones(std::array<BoneSample, SkeletonBones.size()>& 
     {
         const auto entry = liveReadEntries_[i];
         ready[i] = entry < completedEntries.size() && completedEntries[entry];
-        if (!ready[i] && !liveVertices_[i].empty())
-            ready[i] = memory_.Read(groups_[i].verticesAddress, liveVertices_[i].data(), liveVertices_[i].size() * sizeof(TrsX), true);
     }
 
     bool any = false;
@@ -499,5 +516,17 @@ bool Unity::Skeleton::FinishBones(std::array<BoneSample, SkeletonBones.size()>& 
         any = true;
     }
     stage_ = any ? 8 : 7;
+    if (any)
+    {
+        consecutiveLiveReadFailures_ = 0;
+        nextLiveReadAt_ = {};
+    }
+    else
+    {
+        if (consecutiveLiveReadFailures_ < 255)
+            ++consecutiveLiveReadFailures_;
+        if (consecutiveLiveReadFailures_ >= 2)
+            nextLiveReadAt_ = std::chrono::steady_clock::now() + FailedSkeletonReadRetryInterval;
+    }
     return any;
 }

@@ -269,7 +269,12 @@ namespace
                                                              "Skeleton",
                                                              "Vector2",
                                                              "CameraManager",
-                                                             "OpticCameraManager"};
+                                                             "OpticCameraManager",
+                                                             "OpticSight",
+                                                             "SightNBone",
+                                                             "SightComponent",
+                                                             "SightModTemplate",
+                                                             "SightInterface"};
         ClassMap classes;
         classTypeIndices.clear();
         constexpr std::size_t chunkSize = 2048;
@@ -719,8 +724,11 @@ namespace
     int ResolveManagedOffsets(const MemoryClient& memory, const ClassMap& classes, std::uint64_t moduleBase, std::uint64_t moduleSize)
     {
         int updated = 0;
+        int optionalUpdated = 0;
+        ArenaOffsets::Special::OpticLayoutResolved = false;
         std::unordered_map<std::uint64_t, std::unordered_map<std::string, std::uint32_t>> fieldCache;
-        const auto apply = [&](std::initializer_list<const char*> classNames, std::uint32_t& target, std::initializer_list<const char*> fieldNames)
+        const auto resolveField = [&](std::initializer_list<const char*> classNames, std::uint32_t& target,
+                                      std::initializer_list<const char*> fieldNames, const bool required)
         {
             std::unordered_set<std::uint64_t> checked;
             for (const auto className : classNames)
@@ -739,7 +747,10 @@ namespace
                             it->second = ReadFields(memory, klass);
                         if (TryField(it->second, target, fieldNames))
                         {
-                            ++updated;
+                            if (required)
+                                ++updated;
+                            else
+                                ++optionalUpdated;
                             return;
                         }
                     }
@@ -747,7 +758,8 @@ namespace
             }
 
             std::ostringstream message;
-            message << "Resolver: missing IL2CPP field; classes=";
+            message << (required ? "Resolver: missing required IL2CPP field; classes="
+                                 : "Resolver: optional IL2CPP field is hidden; retaining guarded ABI fallback; classes=");
             bool first = true;
             for (const auto name : classNames)
             {
@@ -766,6 +778,14 @@ namespace
                 first = false;
             }
             Log::Write(message.str());
+        };
+        const auto apply = [&](std::initializer_list<const char*> classNames, std::uint32_t& target, std::initializer_list<const char*> fieldNames)
+        {
+            resolveField(classNames, target, fieldNames, true);
+        };
+        const auto applyOptional = [&](std::initializer_list<const char*> classNames, std::uint32_t& target, std::initializer_list<const char*> fieldNames)
+        {
+            resolveField(classNames, target, fieldNames, false);
         };
 
         apply({"GamePlayerOwner"}, ArenaOffsets::GamePlayerOwner::MyPlayer, {"_myPlayer"});
@@ -840,11 +860,31 @@ namespace
         apply({"EFT.PlayerBones", "PlayerBones"}, ArenaOffsets::PlayerBones::Fireport, {"Fireport", "<Fireport>k__BackingField"});
         apply({"EFT.Animations.ProceduralWeaponAnimation", "ProceduralWeaponAnimation"}, ArenaOffsets::ProceduralWeaponAnimation::HandsContainer,
               {"HandsContainer", "<HandsContainer>k__BackingField"});
+        apply({"EFT.Animations.ProceduralWeaponAnimation", "ProceduralWeaponAnimation"}, ArenaOffsets::ProceduralWeaponAnimation::IsAiming,
+              {"_isAiming", "IsAiming", "<IsAiming>k__BackingField"});
+        apply({"EFT.Animations.ProceduralWeaponAnimation", "ProceduralWeaponAnimation"}, ArenaOffsets::ProceduralWeaponAnimation::Optics,
+              {"_optics", "Optics", "<Optics>k__BackingField"});
+        applyOptional({"SightNBone", "EFT.Animations.SightNBone"}, ArenaOffsets::SightNBone::Mod, {"Mod", "<Mod>k__BackingField"});
+        applyOptional({"SightNBone", "EFT.Animations.SightNBone"}, ArenaOffsets::SightNBone::Bone, {"Bone", "<Bone>k__BackingField"});
+        applyOptional({"EFT.InventoryLogic.SightComponent", "SightComponent"}, ArenaOffsets::SightComponent::Template,
+                      {"_template", "Template", "<Template>k__BackingField"});
+        applyOptional({"EFT.InventoryLogic.SightComponent", "SightComponent"}, ArenaOffsets::SightComponent::ScopeSelectedModes,
+                      {"ScopesSelectedModes", "ScopeSelectedModes", "<ScopesSelectedModes>k__BackingField"});
+        applyOptional({"EFT.InventoryLogic.SightComponent", "SightComponent"}, ArenaOffsets::SightComponent::SelectedScope,
+                      {"SelectedScope", "<SelectedScope>k__BackingField"});
+        applyOptional({"EFT.InventoryLogic.SightComponent", "SightComponent"}, ArenaOffsets::SightComponent::ScopeZoomValue,
+                      {"ScopeZoomValue", "<ScopeZoomValue>k__BackingField"});
+        applyOptional({"EFT.InventoryLogic.SightModTemplate", "SightModTemplate", "SightInterface"}, ArenaOffsets::SightInterface::Zooms,
+                      {"Zooms", "<Zooms>k__BackingField"});
         apply({"EFT.Animations.PlayerSpring", "PlayerSpring"}, ArenaOffsets::PlayerSpring::Fireport, {"Fireport", "<Fireport>k__BackingField"});
         apply({"EFT.MovementContext", "MovementContext"}, ArenaOffsets::MovementContext::Rotation, {"_rotation"});
         apply({"EFT.PlayerBody", "PlayerBody"}, ArenaOffsets::PlayerBody::SkeletonRootJoint, {"SkeletonRootJoint", "<SkeletonRootJoint>k__BackingField"});
         apply({"Diz.Skinning.Skeleton", "Skeleton"}, ArenaOffsets::DizSkinningSkeleton::Values, {"<_values>k__BackingField", "_values"});
         apply({"EFT.CameraControl.OpticCameraManager", "OpticCameraManager"}, ArenaOffsets::OpticCameraManager::Camera, {"<Camera>k__BackingField", "_Camera_k__BackingField"});
+        apply({"EFT.CameraControl.OpticCameraManager", "OpticCameraManager"}, ArenaOffsets::OpticCameraManager::CurrentOpticSight,
+              {"<CurrentOpticSight>k__BackingField", "_CurrentOpticSight_k__BackingField", "CurrentOpticSight"});
+        applyOptional({"EFT.CameraControl.OpticSight", "OpticSight"}, ArenaOffsets::OpticSight::ScopeTransform,
+                      {"ScopeTransform", "<ScopeTransform>k__BackingField"});
         apply({"EFT.CameraControl.CameraManager", "CameraManager"}, ArenaOffsets::CameraManager::OpticCameraManager,
               {"<OpticCameraManager>k__BackingField", "_OpticCameraManager_k__BackingField"});
         apply({"EFT.CameraControl.CameraManager", "CameraManager"}, ArenaOffsets::CameraManager::Camera, {"<Camera>k__BackingField", "_Camera_k__BackingField"});
@@ -865,10 +905,15 @@ namespace
                     continue;
                 ArenaOffsets::CameraManager::ClassAddress = cameraManager;
                 ArenaOffsets::CameraManager::GetInstanceRva = instance->second;
+                ArenaOffsets::Special::OpticLayoutResolved = optionalUpdated == 8;
+                Log::Write(ArenaOffsets::Special::OpticLayoutResolved
+                               ? "Resolver: all 8 ADS sight-layout fields resolved from IL2CPP metadata."
+                               : "Resolver: ADS sight layout is using one or more guarded ABI fallbacks.");
                 ++updated;
                 return updated;
             }
         }
+        ArenaOffsets::Special::OpticLayoutResolved = optionalUpdated == 8;
         Log::Write("Resolver: missing IL2CPP method CameraManager.get_Instance.");
         return updated;
     }
@@ -1279,7 +1324,7 @@ namespace
             return text.str();
         };
         if (!view)
-            for (const auto candidate : {0x80u, UnityOffsets::Camera::ViewMatrix, 0x88u, 0xA8u, 0x128u, 0x130u})
+            for (const auto candidate : {0x90u, 0x80u, UnityOffsets::Camera::ViewMatrix, 0x88u, 0xA8u, 0x128u, 0x130u})
                 if (std::any_of(cameras.begin(), cameras.end(), [&](const auto camera) { return ValidMatrix(memory, camera, candidate); }))
                 {
                     view = candidate;
@@ -1313,12 +1358,14 @@ namespace
             UnityOffsets::Camera::Fov = *fov;
         if (aspect)
             UnityOffsets::Camera::AspectRatio = *aspect;
-        if (!view || !fov || !aspect)
+        // Aspect is optional. Arena builds do not consistently expose it as a
+        // native Camera field, and projection uses the configured viewport's
+        // width/height ratio when the camera is sampled.
+        if (!view || !fov)
         {
             std::string missing;
             if (!view) missing += "ViewMatrix";
             if (!fov) missing += (missing.empty() ? "" : ", ") + std::string("FOV");
-            if (!aspect) missing += (missing.empty() ? "" : ", ") + std::string("AspectRatio");
             LogCameraListDiagnostics(memory, *allCameras);
             Log::Write("Resolver: AllCameras was live-validated and applied, but camera members remain unresolved (" + missing + ").");
             return false;
@@ -1330,7 +1377,12 @@ namespace
                 << allCameras->validation.layout.items << ", count +0x" << allCameras->validation.layout.count;
         if (allCameras->validation.layout.capacity)
             message << ", capacity +0x" << allCameras->validation.layout.capacity;
-        message << "), Camera[view=0x" << *view << ", fov=0x" << *fov << ", aspect=0x" << *aspect << "].";
+        message << "), Camera[view=0x" << *view << ", fov=0x" << *fov;
+        if (aspect)
+            message << ", aspect=0x" << *aspect;
+        else
+            message << ", aspect=viewport";
+        message << "].";
         if (!validatedFallbacks.empty())
         {
             message << " Live-validated existing Arena fallback(s): ";
@@ -1428,8 +1480,8 @@ bool RuntimeResolver::Initialize(MemoryClient& memory, std::string& error, const
         return false;
     }
 
-    constexpr int RequiredManagedOffsetCount = 44;
-    report(3, "resolving 44 IL2CPP fields");
+    constexpr int RequiredManagedOffsetCount = 47;
+    report(3, "resolving 47 required IL2CPP fields and 8 guarded sight-layout fields");
     const int updated = ResolveManagedOffsets(memory, classes, gameAssembly, gameAssemblySize);
     if (updated != RequiredManagedOffsetCount)
     {
@@ -1505,11 +1557,22 @@ namespace
             {"BifacialTransform.Original", &BifacialTransform::Original},
             {"PlayerBones.Fireport", &PlayerBones::Fireport},
             {"ProceduralWeaponAnimation.HandsContainer", &ProceduralWeaponAnimation::HandsContainer},
+            {"ProceduralWeaponAnimation.IsAiming", &ProceduralWeaponAnimation::IsAiming},
+            {"ProceduralWeaponAnimation.Optics", &ProceduralWeaponAnimation::Optics},
+            {"SightNBone.Mod", &SightNBone::Mod},
+            {"SightNBone.Bone", &SightNBone::Bone},
+            {"SightComponent.Template", &SightComponent::Template},
+            {"SightComponent.ScopeSelectedModes", &SightComponent::ScopeSelectedModes},
+            {"SightComponent.SelectedScope", &SightComponent::SelectedScope},
+            {"SightComponent.ScopeZoomValue", &SightComponent::ScopeZoomValue},
+            {"SightInterface.Zooms", &SightInterface::Zooms},
             {"PlayerSpring.Fireport", &PlayerSpring::Fireport},
             {"MovementContext.Rotation", &MovementContext::Rotation},
             {"PlayerBody.SkeletonRootJoint", &PlayerBody::SkeletonRootJoint},
             {"DizSkinningSkeleton.Values", &DizSkinningSkeleton::Values},
             {"OpticCameraManager.Camera", &OpticCameraManager::Camera},
+            {"OpticCameraManager.CurrentOpticSight", &OpticCameraManager::CurrentOpticSight},
+            {"OpticSight.ScopeTransform", &OpticSight::ScopeTransform},
             {"CameraManager.OpticCameraManager", &CameraManager::OpticCameraManager},
             {"CameraManager.Camera", &CameraManager::Camera},
             {"Unity.AllCameras.Items", &UnityOffsets::AllCameras::Items},
@@ -1570,8 +1633,8 @@ namespace
     bool LoadCompiledFallback(const MemoryClient& memory, std::string& error)
     {
         nlohmann::json gameStamp, unityStamp;
-        const nlohmann::json expectedGameStamp = {{"imageSize", 158810112ULL}, {"timestamp", 1792094542U}};
-        const nlohmann::json expectedUnityStamp = {{"imageSize", 34312192ULL}, {"timestamp", 1791189278U}};
+        const nlohmann::json expectedGameStamp = {{"imageSize", 158810112ULL}, {"timestamp", 1793203954U}};
+        const nlohmann::json expectedUnityStamp = {{"imageSize", 34328576ULL}, {"timestamp", 1792687880U}};
         if (!ModuleStamp(memory, TargetProfile::GameAssemblyModule, gameStamp) ||
             !ModuleStamp(memory, TargetProfile::UnityPlayerModule, unityStamp) ||
             gameStamp != expectedGameStamp || unityStamp != expectedUnityStamp)
@@ -1605,6 +1668,7 @@ namespace
 
         UnityOffsets::RuntimeValidated = true;
         UnityOffsets::NativeLayoutValidated = true;
+        ArenaOffsets::Special::OpticLayoutResolved = true;
         error.clear();
         Log::Write("Resolver: using the live-validated compiled Arena offset profile for this exact module build.");
         return true;
@@ -1616,6 +1680,19 @@ std::string RuntimeResolver::OffsetFilePath()
     return SavedOffsetPath().string();
 }
 
+bool RuntimeResolver::DetectBuildIdentity(const MemoryClient& memory, BuildIdentity& identity)
+{
+    identity = {};
+    nlohmann::json gameStamp, unityStamp;
+    if (!ModuleStamp(memory, TargetProfile::GameAssemblyModule, gameStamp) || !ModuleStamp(memory, TargetProfile::UnityPlayerModule, unityStamp))
+        return false;
+    identity.gameAssemblyImageSize = gameStamp.at("imageSize").get<std::uint64_t>();
+    identity.gameAssemblyTimestamp = gameStamp.at("timestamp").get<std::uint32_t>();
+    identity.unityPlayerImageSize = unityStamp.at("imageSize").get<std::uint64_t>();
+    identity.unityPlayerTimestamp = unityStamp.at("timestamp").get<std::uint32_t>();
+    return identity.gameAssemblyImageSize != 0 && identity.gameAssemblyTimestamp != 0 && identity.unityPlayerImageSize != 0 && identity.unityPlayerTimestamp != 0;
+}
+
 bool RuntimeResolver::SaveOffsets(const MemoryClient& memory, std::string& error)
 {
     try
@@ -1623,7 +1700,11 @@ bool RuntimeResolver::SaveOffsets(const MemoryClient& memory, std::string& error
         nlohmann::json gameStamp, unityStamp;
         if (!ModuleStamp(memory, TargetProfile::GameAssemblyModule, gameStamp) || !ModuleStamp(memory, TargetProfile::UnityPlayerModule, unityStamp) ||
             !ArenaOffsets::Special::TypeInfoTableRva || !UnityOffsets::RuntimeValidated || !UnityOffsets::NativeLayoutValidated || UnityOffsets::Version.empty() ||
-            !UnityOffsets::TransformHierarchy::WorldPosition ||
+            !UnityOffsets::TransformHierarchy::WorldPosition || !ArenaOffsets::ProceduralWeaponAnimation::IsAiming ||
+            !ArenaOffsets::ProceduralWeaponAnimation::Optics || !ArenaOffsets::SightNBone::Mod || !ArenaOffsets::SightNBone::Bone ||
+            !ArenaOffsets::SightComponent::Template || !ArenaOffsets::SightComponent::ScopeSelectedModes || !ArenaOffsets::SightComponent::SelectedScope ||
+            !ArenaOffsets::SightComponent::ScopeZoomValue || !ArenaOffsets::SightInterface::Zooms ||
+            !ArenaOffsets::OpticCameraManager::CurrentOpticSight || !ArenaOffsets::OpticSight::ScopeTransform ||
             UnityOffsets::TransformAccess::Index != UnityOffsets::TransformAccess::Hierarchy + 8 ||
             UnityOffsets::TransformHierarchy::WorldRotation != UnityOffsets::TransformHierarchy::WorldPosition + 0x10)
         {
@@ -1634,8 +1715,9 @@ bool RuntimeResolver::SaveOffsets(const MemoryClient& memory, std::string& error
         for (const auto& field : SavedFields())
             fields[field.name] = HexOffset(*field.value);
         const nlohmann::json document = {
-            {"version", 3}, {"gameAssembly", gameStamp}, {"unityPlayer", unityStamp},
+            {"version", 5}, {"gameAssembly", gameStamp}, {"unityPlayer", unityStamp},
             {"unityVersion", UnityOffsets::Version},
+            {"opticLayoutResolved", ArenaOffsets::Special::OpticLayoutResolved},
             {"typeInfoTableRva", HexOffset(ArenaOffsets::Special::TypeInfoTableRva)},
             {"gamePlayerOwnerTypeIndex", HexOffset(ArenaOffsets::Special::GamePlayerOwnerTypeIndex)},
             {"cameraManagerGetInstanceRva", HexOffset(ArenaOffsets::CameraManager::GetInstanceRva)},
@@ -1648,7 +1730,7 @@ bool RuntimeResolver::SaveOffsets(const MemoryClient& memory, std::string& error
         const auto path = SavedOffsetPath();
         if (path.empty())
         {
-            error = "Executable directory could not be determined.";
+            error = "Application folder could not be determined.";
             return false;
         }
         std::filesystem::create_directories(path.parent_path());
@@ -1688,7 +1770,7 @@ bool RuntimeResolver::LoadSavedOffsets(const MemoryClient& memory, std::string& 
             return LoadCompiledFallback(memory, error);
         const auto document = nlohmann::json::parse(file);
         const auto version = document.at("version").get<int>();
-        if (version != 2 && version != 3)
+        if (version != 2 && version != 3 && version != 4 && version != 5)
         {
             error = "Saved offset format is unsupported. Run Update Offsets.";
             return false;
@@ -1706,6 +1788,7 @@ bool RuntimeResolver::LoadSavedOffsets(const MemoryClient& memory, std::string& 
         const auto gomRva = ReadUnsignedJson32(document.at("gameObjectManagerRva"));
         const auto unityValidated = document.at("unityValidated").get<bool>();
         const auto nativeUnityValidated = document.at("nativeUnityValidated").get<bool>();
+        const bool opticLayoutResolved = version >= 5 && document.value("opticLayoutResolved", false);
         std::uint64_t base = 0, table = 0, owner = 0, nameAddress = 0;
         char name[64]{};
         if (!typeRva || !memory.ModuleBase(TargetProfile::GameAssemblyModule, base) || !Pointer(memory, base + typeRva, table) ||
@@ -1721,7 +1804,15 @@ bool RuntimeResolver::LoadSavedOffsets(const MemoryClient& memory, std::string& 
         std::vector<std::uint32_t> values;
         values.reserve(bindings.size());
         for (const auto& field : bindings)
-            values.push_back(ReadUnsignedJson32(fields.at(field.name)));
+        {
+            const auto saved = fields.find(field.name);
+            if (saved != fields.end())
+                values.push_back(ReadUnsignedJson32(*saved));
+            else if (version < 4)
+                values.push_back(*field.value);
+            else
+                throw std::runtime_error(std::string("missing field ") + field.name);
+        }
 
         std::uint64_t unityBase = 0, gom = 0, activeNode = 0, firstObject = 0;
         const auto savedField = [&](const char* name) { return ReadUnsignedJson32(fields.at(name)); };
@@ -1742,6 +1833,7 @@ bool RuntimeResolver::LoadSavedOffsets(const MemoryClient& memory, std::string& 
             *bindings[index].value = values[index];
         ArenaOffsets::Special::TypeInfoTableRva = typeRva;
         ArenaOffsets::Special::GamePlayerOwnerTypeIndex = ownerIndex;
+        ArenaOffsets::Special::OpticLayoutResolved = opticLayoutResolved;
         ArenaOffsets::CameraManager::GetInstanceRva = ReadUnsignedJson32(document.at("cameraManagerGetInstanceRva"));
         ArenaOffsets::CameraManager::ClassAddress = 0; 
         UnityOffsets::AllCamerasRva = ReadUnsignedJson32(document.at("allCamerasRva"));
