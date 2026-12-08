@@ -27,6 +27,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND window, UINT m
 namespace
 {
     constexpr auto MainWindowFrameInterval = std::chrono::microseconds(16667);
+    constexpr auto FuserFrameInterval = std::chrono::microseconds(16667);
     constexpr auto BackgroundLoopInterval = std::chrono::microseconds(16667);
     constexpr auto ActiveFuserLoopInterval = std::chrono::microseconds(4167);
 
@@ -191,6 +192,8 @@ int Application::Run(HINSTANCE instance, int showCommand)
     bool done = false;
     auto nextLoopFrame = std::chrono::steady_clock::now();
     auto nextMainWindowFrame = nextLoopFrame;
+    auto nextFuserFrame = nextLoopFrame;
+    auto lastFuserFrame = std::chrono::steady_clock::time_point{};
     while (!done)
     {
         MSG message;
@@ -236,12 +239,27 @@ int Application::Run(HINSTANCE instance, int showCommand)
         const bool idleFuser = fuser_.IsRunning() && !worldSource_.InRaid();
         const auto platformNow = std::chrono::steady_clock::now();
         static std::chrono::steady_clock::time_point nextIdleFuserFrame{};
-        if (!idleFuser || platformNow >= nextIdleFuserFrame)
+        const bool renderFuserViewport = fuser_.IsRunning() && (idleFuser ? platformNow >= nextIdleFuserFrame : platformNow >= nextFuserFrame);
+        float measuredFuserFps = 0.0f;
+        if (renderFuserViewport)
         {
+            if (lastFuserFrame.time_since_epoch().count() != 0)
+            {
+                const float frameSeconds = std::chrono::duration<float>(platformNow - lastFuserFrame).count();
+                measuredFuserFps = frameSeconds > 0.0f ? 1.0f / frameSeconds : 0.0f;
+            }
             ImGui::RenderPlatformWindowsDefault();
+            lastFuserFrame = platformNow;
+            nextFuserFrame = platformNow + FuserFrameInterval;
             nextIdleFuserFrame = idleFuser ? platformNow + std::chrono::seconds(1) : platformNow;
         }
-        mainWindow_.SetFuserOutputFps(idleFuser ? 1.0f : ImGui::GetIO().Framerate);
+        else if (!fuser_.IsRunning())
+        {
+            lastFuserFrame = {};
+            nextFuserFrame = platformNow;
+            nextIdleFuserFrame = {};
+        }
+        mainWindow_.SetFuserOutputFps(fuser_.IsRunning() ? (idleFuser ? 1.0f : measuredFuserFps) : ImGui::GetIO().Framerate);
         if (result == D3DERR_DEVICELOST && g_Device->TestCooperativeLevel() == D3DERR_DEVICENOTRESET)
             ResetDevice();
 

@@ -17,7 +17,21 @@ enum class AutoClickMode
     Auto
 };
 
+enum class AimMode
+{
+    AimOnly,
+    AimAndTriggerbot,
+    TriggerbotOnly
+};
+
 enum class AimTargetMode
+{
+    Fov,
+    Cqb,
+    FovAndCqb
+};
+
+enum class BoneTargetMode
 {
     ClosestBone,
     FixedBone,
@@ -71,15 +85,15 @@ struct AimConfig
 {
     bool enabled = false;
     bool drawFov = true;
-    bool autoFire = false;
+    AimMode mode = AimMode::AimOnly;
     AutoClickMode autoClickMode = AutoClickMode::Auto;
     float autoFireHoldBufferPixels = 10.0f;
-    bool autoAimAssist = false;
     int activationKey = 0x06;
     float radiusPixels = 30.0f;
     float strength = 0.1f;
     int maxStepPixels = 5;
-    AimTargetMode targetMode = AimTargetMode::ClosestBone;
+    AimTargetMode targetMode = AimTargetMode::Fov;
+    BoneTargetMode boneTargetMode = BoneTargetMode::ClosestBone;
     int targetBoneIndex = 0;
     int headZonePercent = 20;
     int centerZonePercent = 75;
@@ -100,7 +114,7 @@ struct WindowConfig
 
 struct AppConfig
 {
-    static constexpr int CurrentVersion = 15;
+    static constexpr int CurrentVersion = 17;
 
     ConnectionConfig connection;
     PlayersConfig players;

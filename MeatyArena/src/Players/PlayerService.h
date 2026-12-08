@@ -38,6 +38,7 @@ private:
     std::thread worker_;
     std::atomic_bool stop_{false};
     std::atomic<int> intervalMs_{100};
+    std::atomic<std::uint64_t> intervalRevision_{0};
     std::vector<PlayerSnapshot> players_;
     std::string lastError_;
     std::atomic<std::uint64_t> successfulSamples_{0};

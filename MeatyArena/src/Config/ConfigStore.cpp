@@ -39,26 +39,70 @@ namespace
         return name == "single" ? AutoClickMode::Single : AutoClickMode::Auto;
     }
 
+    const char* AimModeName(AimMode mode)
+    {
+        switch (mode)
+        {
+        case AimMode::AimAndTriggerbot:
+            return "aimAndTriggerbot";
+        case AimMode::TriggerbotOnly:
+            return "triggerbotOnly";
+        default:
+            return "aimOnly";
+        }
+    }
+
+    AimMode ParseAimMode(const std::string& name)
+    {
+        if (name == "aimAndTriggerbot")
+            return AimMode::AimAndTriggerbot;
+        if (name == "triggerbotOnly")
+            return AimMode::TriggerbotOnly;
+        return AimMode::AimOnly;
+    }
+
     const char* AimTargetModeName(AimTargetMode mode)
     {
         switch (mode)
         {
-        case AimTargetMode::FixedBone:
+        case AimTargetMode::Cqb:
+            return "cqb";
+        case AimTargetMode::FovAndCqb:
+            return "fovAndCqb";
+        default:
+            return "fov";
+        }
+    }
+
+    AimTargetMode ParseAimTargetMode(const std::string& name)
+    {
+        if (name == "cqb")
+            return AimTargetMode::Cqb;
+        if (name == "fovAndCqb")
+            return AimTargetMode::FovAndCqb;
+        return AimTargetMode::Fov;
+    }
+
+    const char* BoneTargetModeName(BoneTargetMode mode)
+    {
+        switch (mode)
+        {
+        case BoneTargetMode::FixedBone:
             return "fixedBone";
-        case AimTargetMode::WeightedZones:
+        case BoneTargetMode::WeightedZones:
             return "weightedZones";
         default:
             return "closestBone";
         }
     }
 
-    AimTargetMode ParseAimTargetMode(const std::string& name)
+    BoneTargetMode ParseBoneTargetMode(const std::string& name)
     {
         if (name == "fixedBone")
-            return AimTargetMode::FixedBone;
+            return BoneTargetMode::FixedBone;
         if (name == "weightedZones")
-            return AimTargetMode::WeightedZones;
-        return AimTargetMode::ClosestBone;
+            return BoneTargetMode::WeightedZones;
+        return BoneTargetMode::ClosestBone;
     }
 } // namespace
 
@@ -119,18 +163,34 @@ bool ConfigStore::Load(AppConfig& config, std::string& error) const
         const auto& aim = root.value("aim", nlohmann::json::object());
         config.aim.enabled = aim.value("enabled", config.aim.enabled);
         config.aim.drawFov = aim.value("drawFov", config.aim.drawFov);
-        config.aim.autoFire = aim.value("autoFire", config.aim.autoFire);
+        if (aim.contains("aimMode"))
+            config.aim.mode = ParseAimMode(aim.value("aimMode", std::string(AimModeName(config.aim.mode))));
+        else
+        {
+            const bool legacyTriggerbot = aim.value("autoFire", false);
+            const bool legacyAimAssist = aim.value("autoAimAssist", false);
+            config.aim.mode = !legacyTriggerbot ? AimMode::AimOnly : (legacyAimAssist ? AimMode::AimAndTriggerbot : AimMode::TriggerbotOnly);
+        }
         config.aim.autoClickMode = ParseAutoClickMode(aim.value("autoClickMode", std::string(AutoClickModeName(config.aim.autoClickMode))));
         config.aim.autoFireHoldBufferPixels = aim.value("autoFireHoldBufferPixels", config.aim.autoFireHoldBufferPixels);
-        config.aim.autoAimAssist = aim.value("autoAimAssist", config.aim.autoAimAssist);
         config.aim.activationKey = aim.value("activationKey", config.aim.activationKey);
         config.aim.radiusPixels = aim.value("radiusPixels", config.aim.radiusPixels);
         config.aim.strength = aim.value("strength", config.aim.strength);
         config.aim.maxStepPixels = aim.value("maxStepPixels", config.aim.maxStepPixels);
-        if (aim.contains("targetMode"))
-            config.aim.targetMode = ParseAimTargetMode(aim.value("targetMode", std::string(AimTargetModeName(config.aim.targetMode))));
+        const std::string savedTargetMode = aim.value("targetMode", std::string());
+        if (aim.contains("boneTargetMode"))
+        {
+            config.aim.targetMode = ParseAimTargetMode(savedTargetMode);
+            config.aim.boneTargetMode = ParseBoneTargetMode(aim.value("boneTargetMode", std::string(BoneTargetModeName(config.aim.boneTargetMode))));
+        }
         else
-            config.aim.targetMode = aim.value("closestBone", true) ? AimTargetMode::ClosestBone : AimTargetMode::FixedBone;
+        {
+            // Version 15 and earlier stored the bone choice in targetMode.
+            config.aim.targetMode = AimTargetMode::Fov;
+            config.aim.boneTargetMode = savedTargetMode.empty()
+                                            ? (aim.value("closestBone", true) ? BoneTargetMode::ClosestBone : BoneTargetMode::FixedBone)
+                                            : ParseBoneTargetMode(savedTargetMode);
+        }
         config.aim.targetBoneIndex = aim.value("targetBoneIndex", config.aim.targetBoneIndex);
         config.aim.headZonePercent = (std::clamp)(aim.value("headZonePercent", config.aim.headZonePercent), 0, 100);
         config.aim.centerZonePercent = (std::clamp)(aim.value("centerZonePercent", config.aim.centerZonePercent), 0, 100);
@@ -190,16 +250,16 @@ bool ConfigStore::Save(const AppConfig& config, std::string& error) const
                           {"ferrumMouseUnitsPerScreenPixelY", config.device.ferrumMouseUnitsPerScreenPixelY}};
         root["aim"] = {{"enabled", config.aim.enabled},
                        {"drawFov", config.aim.drawFov},
-                       {"autoFire", config.aim.autoFire},
+                       {"aimMode", AimModeName(config.aim.mode)},
                        {"autoClickMode", AutoClickModeName(config.aim.autoClickMode)},
                        {"autoFireHoldBufferPixels", config.aim.autoFireHoldBufferPixels},
-                       {"autoAimAssist", config.aim.autoAimAssist},
                        {"activationKey", config.aim.activationKey},
                        {"radiusPixels", config.aim.radiusPixels},
                        {"strength", config.aim.strength},
                        {"maxStepPixels", config.aim.maxStepPixels},
                        {"targetMode", AimTargetModeName(config.aim.targetMode)},
-                       {"closestBone", config.aim.targetMode == AimTargetMode::ClosestBone},
+                       {"boneTargetMode", BoneTargetModeName(config.aim.boneTargetMode)},
+                       {"closestBone", config.aim.boneTargetMode == BoneTargetMode::ClosestBone},
                        {"targetBoneIndex", config.aim.targetBoneIndex},
                        {"headZonePercent", config.aim.headZonePercent},
                        {"centerZonePercent", config.aim.centerZonePercent},

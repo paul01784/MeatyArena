@@ -62,6 +62,7 @@ private:
     std::uint64_t world_ = 0;
     std::uint64_t ownerClass_ = 0;
     std::uint64_t localPlayer_ = 0;
+    std::uint64_t retiredLocalPlayer_ = 0;
     std::uint32_t typeIndex_ = 0;
     std::uint64_t sampleTick_ = 0;
     std::uint32_t lastRegisteredPlayerCount_ = 0;

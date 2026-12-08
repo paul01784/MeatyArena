@@ -98,17 +98,24 @@ bool WorldSource::ResolveWorld(std::string& error)
             }
         }
     }
-    std::uint64_t statics = 0, player = 0, nextWorld = 0;
-    if (!Pointer(memory_, ownerClass_ + Il2CppClass::StaticFields, statics) || !Pointer(memory_, statics + GamePlayerOwner::MyPlayer, player) ||
-        !Pointer(memory_, player + Player::GameWorld, nextWorld))
+    std::uint64_t statics = 0;
+    if (!Pointer(memory_, ownerClass_ + Il2CppClass::StaticFields, statics))
     {
         ownerClass_ = 0;
+        error = "GamePlayerOwner statics are not ready.";
+        return false;
+    }
+    std::uint64_t player = 0, nextWorld = 0;
+    if (!Pointer(memory_, statics + GamePlayerOwner::MyPlayer, player) || !Pointer(memory_, player + Player::GameWorld, nextWorld))
+    {
+        // MyPlayer is expected to disappear briefly during death/respawn. Keep the
+        // resolved class and current world so the next sample can recover quickly.
         error = "GamePlayerOwner chain is not ready.";
         return false;
     }
     if (world_ != nextWorld)
     {
-        tracked_.clear();
+        Log::Write("World: game world changed; reconciling the registered player list.");
         lastRegisteredPlayerCount_ = 0;
         world_ = nextWorld;
     }
@@ -225,7 +232,7 @@ void WorldSource::ReadRealtime()
     reads.reserve(tracked_.size() * 2);
     for (auto& [address, tracked] : tracked_)
     {
-        if (!tracked.snapshot.active)
+        if (!tracked.snapshot.active || tracked.missingSince.time_since_epoch().count() != 0)
             continue;
         tracked.position = {NAN, NAN, NAN};
         tracked.rotation = {NAN, NAN};
@@ -238,7 +245,7 @@ void WorldSource::ReadRealtime()
         memory_.ReadScatter(reads, true);
     for (auto& [address, tracked] : tracked_)
     {
-        if (!tracked.snapshot.active)
+        if (!tracked.snapshot.active || tracked.missingSince.time_since_epoch().count() != 0)
             continue;
         if ((tracked.local || !tracked.skeleton) && (!tracked.position.IsFinite() || tracked.position.y <= -500.0f || tracked.position.LengthSquared() == 0.0f) &&
             Unity::IsValidAddress(tracked.transformVerticesAddress))
@@ -274,6 +281,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         world_ = 0;
         publishedWorld_ = 0;
         localPlayer_ = 0;
+        retiredLocalPlayer_ = 0;
         publishedLocalPlayer_ = 0;
         inRaid_ = false;
         lastActivePlayerListAt_ = {};
@@ -281,7 +289,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         error = "Connect PCLeech first.";
         return false;
     }
-    constexpr auto RaidStateRetention = std::chrono::seconds(10);
+    constexpr auto RaidStateRetention = std::chrono::seconds(2);
     const auto readNow = std::chrono::steady_clock::now();
     const auto retainRaidState = [&]
     {
@@ -292,6 +300,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         inRaid_ = false;
         publishedWorld_ = 0;
         localPlayer_ = 0;
+        retiredLocalPlayer_ = 0;
         publishedLocalPlayer_ = 0;
         world_ = 0;
         tracked_.clear();
@@ -321,12 +330,33 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         error = "RegisteredPlayers list read failed or count exceeds 64.";
         return false;
     }
+    std::uint64_t nextLocalPlayer = 0;
+    const bool localPlayerReadable = memory_.TryRead(world_ + ArenaOffsets::ClientLocalGameWorld::MainPlayer, nextLocalPlayer, true) &&
+                                     Unity::IsValidAddress(nextLocalPlayer);
     if (pointers.empty())
     {
-        if (!retainRaidState())
+        if (retainRaidState())
+        {
+            if (localPlayerReadable && nextLocalPlayer != localPlayer_)
+            {
+                Log::Write("World: local player changed while player list was empty; refreshing respawn state.");
+                if (Unity::IsValidAddress(localPlayer_))
+                {
+                    retiredLocalPlayer_ = localPlayer_;
+                    tracked_.erase(localPlayer_);
+                }
+                localPlayer_ = nextLocalPlayer;
+                publishedLocalPlayer_.store(localPlayer_, std::memory_order_release);
+            }
+
+            out.reserve(tracked_.size());
+            for (const auto& [address, tracked] : tracked_)
+                out.push_back(tracked.snapshot);
+        }
+        else
             clearRaidState();
-        error = "Waiting for active player list.";
-        return false;
+        error.clear();
+        return true;
     }
     inRaid_ = true;
     lastActivePlayerListAt_ = readNow;
@@ -336,24 +366,28 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         Log::Write("World: registered player count changed from " + std::to_string(lastRegisteredPlayerCount_) + " to " + std::to_string(registeredCount) + ".");
         lastRegisteredPlayerCount_ = registeredCount;
     }
-    std::uint64_t nextLocalPlayer = 0;
-    if (memory_.TryRead(world_ + ArenaOffsets::ClientLocalGameWorld::MainPlayer, nextLocalPlayer, true))
+    if (localPlayerReadable)
     {
-        if (!Unity::IsValidAddress(nextLocalPlayer))
-            nextLocalPlayer = 0;
         if (nextLocalPlayer != localPlayer_)
         {
             Log::Write("World: local player changed; refreshing respawn state.");
+            if (Unity::IsValidAddress(localPlayer_))
+            {
+                retiredLocalPlayer_ = localPlayer_;
+                tracked_.erase(localPlayer_);
+            }
             localPlayer_ = nextLocalPlayer;
             publishedLocalPlayer_.store(localPlayer_, std::memory_order_release);
         }
     }
+    if (Unity::IsValidAddress(retiredLocalPlayer_) && std::find(pointers.begin(), pointers.end(), retiredLocalPlayer_) == pointers.end())
+        retiredLocalPlayer_ = 0;
     std::unordered_set<std::uint64_t> seen;
     if (Unity::IsValidAddress(localPlayer_))
         pointers.push_back(localPlayer_);
     for (const auto player : pointers)
     {
-        if (!Unity::IsValidAddress(player) || !seen.insert(player).second)
+        if (!Unity::IsValidAddress(player) || player == retiredLocalPlayer_ || !seen.insert(player).second)
             continue;
         auto& tracked = tracked_[player];
         const bool local = player == localPlayer_;
@@ -397,7 +431,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         if (!tracked.snapshot.isAI && tracked.snapshot.teamId < 0 && sampleTick_ >= tracked.nextTeamTick)
         {
             tracked.snapshot.teamId = ResolveTeamId(player, local);
-            tracked.nextTeamTick = sampleTick_ + 10;
+            tracked.nextTeamTick = sampleTick_ + 1;
         }
     }
     for (auto it = tracked_.begin(); it != tracked_.end();)
@@ -405,7 +439,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
         const bool listed = seen.contains(it->first);
         if (!listed)
         {
-            constexpr auto MissingPlayerRetention = std::chrono::seconds(2);
+            constexpr auto MissingPlayerRetention = std::chrono::seconds(4);
             if (it->second.missingSince.time_since_epoch().count() == 0)
             {
                 it->second.missingSince = readNow;
@@ -418,8 +452,6 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
             }
             else
             {
-                // Retain cached state briefly in case the list sample was transient, but do not
-                // publish or update stale runtime pointers as an active player.
                 it->second.snapshot.active = false;
                 ++it;
             }
@@ -456,7 +488,7 @@ bool WorldSource::ReadPlayers(std::vector<PlayerSnapshot>& out, std::string& err
     skeletonTargets.reserve(tracked_.size());
     for (auto& [address, tracked] : tracked_)
     {
-        if (!tracked.snapshot.active || tracked.local)
+        if (!tracked.snapshot.active || tracked.local || tracked.missingSince.time_since_epoch().count() != 0)
             continue;
         if (!tracked.skeleton)
             tracked.skeleton = std::make_unique<Unity::Skeleton>(memory_);

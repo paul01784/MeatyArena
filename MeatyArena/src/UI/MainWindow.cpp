@@ -183,7 +183,9 @@ namespace
 
     constexpr const char* kAimBoneNames[] = {"Head",         "Neck",          "Upper spine", "Mid spine",  "Lower spine", "Pelvis",      "Left collar", "Right collar",
                                              "Left forearm", "Right forearm", "Left palm",   "Right palm", "Left thigh",  "Right thigh", "Left foot",   "Right foot"};
-    constexpr const char* kAimTargetModeNames[] = {"Closest bone", "Fixed bone", "Weighted zones"};
+    constexpr const char* kAimTargetModeNames[] = {"FOV", "CQB", "FOV + CQB"};
+    constexpr const char* kBoneTargetModeNames[] = {"Closest bone", "Fixed bone", "Weighted zones"};
+    constexpr const char* kAimModeNames[] = {"Aim only", "Aim + Triggerbot", "Triggerbot only"};
     constexpr const char* kAutoClickModeNames[] = {"Single", "Auto"};
 
     const char* AimTargetModeName(AimTargetMode mode)
@@ -195,6 +197,12 @@ namespace
     const char* AutoClickModeName(AutoClickMode mode)
     {
         return mode == AutoClickMode::Single ? "Single" : "Auto";
+    }
+
+    const char* AimModeName(AimMode mode)
+    {
+        const int index = (std::clamp)(static_cast<int>(mode), 0, IM_ARRAYSIZE(kAimModeNames) - 1);
+        return kAimModeNames[index];
     }
 
     std::string VirtualKeyName(int key)
@@ -321,12 +329,37 @@ void MainWindow::Render()
         players_.Stop();
     else
         players_.SetSource(&worldSource_);
-    players_.Tick(highRefreshFuser ? (std::min)(config_.players.pollIntervalMs, 8) : config_.players.pollIntervalMs);
+    // Player scans include world resolution and skeleton scatter reads, so an 8 ms target
+    // is not realistic in a raid. Keep the worker at a practical cadence and let it
+    // immediately start the next scan when a scan itself takes longer than that period.
+    players_.Tick(highRefreshFuser ? (std::min)(config_.players.pollIntervalMs, 16) : config_.players.pollIntervalMs);
     const auto now = std::chrono::steady_clock::now();
     const bool inRaid = status.state == MemoryConnectionState::Connected && worldSource_.InRaid();
     const std::uint64_t localPlayerAddress = worldSource_.LocalPlayerAddress();
     const bool raidChanged = inRaid != lastInRaid_;
-    const bool localPlayerChanged = localPlayerAddress != lastLocalPlayerAddress_;
+    const bool localPlayerValid = Unity::IsValidAddress(localPlayerAddress);
+    bool localPlayerChanged = false;
+    if (localPlayerValid)
+    {
+        localPlayerChanged = localPlayerAddress != lastLocalPlayerAddress_;
+        lastLocalPlayerAddress_ = localPlayerAddress;
+        localPlayerInvalidSince_ = {};
+    }
+    else if (inRaid)
+    {
+        if (localPlayerInvalidSince_.time_since_epoch().count() == 0)
+            localPlayerInvalidSince_ = now;
+        else if (now - localPlayerInvalidSince_ >= std::chrono::seconds(1) && lastLocalPlayerAddress_ != 0)
+        {
+            localPlayerChanged = true;
+            lastLocalPlayerAddress_ = 0;
+        }
+    }
+    else
+    {
+        lastLocalPlayerAddress_ = localPlayerAddress;
+        localPlayerInvalidSince_ = {};
+    }
     bool localRuntimeChanged = false;
     if (inRaid && Unity::IsValidAddress(localPlayerAddress) && ArenaOffsets::Player::ProceduralWeaponAnimation && ArenaOffsets::Player::HandsController)
     {
@@ -334,7 +367,7 @@ void MainWindow::Render()
         std::uint64_t hands = 0;
         const bool pwaRead = memory_.TryRead(localPlayerAddress + ArenaOffsets::Player::ProceduralWeaponAnimation, pwa, true);
         const bool handsRead = memory_.TryRead(localPlayerAddress + ArenaOffsets::Player::HandsController, hands, true);
-        if (pwaRead && handsRead)
+        if (pwaRead && handsRead && Unity::IsValidAddress(pwa) && Unity::IsValidAddress(hands))
         {
             if (!localPlayerChanged && localRuntimeIdentityReady_ && (pwa != lastLocalPwaAddress_ || hands != lastLocalHandsAddress_))
                 localRuntimeChanged = true;
@@ -349,7 +382,7 @@ void MainWindow::Render()
         lastLocalHandsAddress_ = 0;
         localRuntimeIdentityReady_ = false;
     }
-    if (raidChanged || (inRaid && (localPlayerChanged || localRuntimeChanged)))
+    if (raidChanged || (inRaid && localPlayerChanged))
     {
         camera_.Invalidate();
         aim_.InvalidateLocalState();
@@ -357,13 +390,15 @@ void MainWindow::Render()
         if (raidChanged)
             Log::WriteNotice(inRaid ? NoticeColour::Green : NoticeColour::White,
                              inRaid ? "Match started; resolving live camera and players." : "Match ended; live state cleared.");
-        else if (localRuntimeChanged)
-            Log::WriteNotice(NoticeColour::White, "Local weapon/player runtime changed; refreshing camera and fireport.");
         else
             Log::Write("Camera: local player changed; resolving active camera immediately.");
     }
+    else if (inRaid && localRuntimeChanged)
+    {
+        aim_.InvalidateLocalState();
+        Log::WriteNotice(NoticeColour::White, "Local weapon/player runtime changed; refreshing fireport.");
+    }
     lastInRaid_ = inRaid;
-    lastLocalPlayerAddress_ = localPlayerAddress;
     if (status.state == MemoryConnectionState::Connected && now >= nextCameraPoll_)
     {
         camera_.Tick(cameraError_, localPlayerAddress);
@@ -538,7 +573,7 @@ void MainWindow::RenderPanel()
                                                         : "MAKCU / Ferrum";
     const bool debugPanel = activePanel_ == Panel::Debug;
     const float width = debugPanel ? 780.0f : activePanel_ == Panel::Devices ? 780.0f : activePanel_ == Panel::Fuser ? 600.0f : activePanel_ == Panel::Offsets ? 580.0f : 500.0f;
-    const float height = debugPanel ? 680.0f : activePanel_ == Panel::Devices ? 650.0f : activePanel_ == Panel::Fuser ? 450.0f : activePanel_ == Panel::Offsets ? 560.0f : 490.0f;
+    const float height = debugPanel ? 680.0f : activePanel_ == Panel::Devices ? 650.0f : activePanel_ == Panel::Fuser ? 480.0f : activePanel_ == Panel::Offsets ? 560.0f : 490.0f;
     if (debugPanel)
     {
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - width - 72.0f, viewport->WorkPos.y + 68.0f), ImGuiCond_Appearing);
@@ -958,6 +993,11 @@ void MainWindow::RenderFuserTab()
             ImGui::TableNextColumn();
             renderChanged |= ImGui::Checkbox("Show names", &config_.fuser.showNames);
             renderChanged |= ImGui::Checkbox("Draw fireport", &config_.fuser.drawFireport);
+            ImGui::BeginDisabled(config_.aim.targetMode == AimTargetMode::Cqb);
+            renderChanged |= ImGui::Checkbox("Draw FOV", &config_.aim.drawFov);
+            ImGui::EndDisabled();
+            if (config_.aim.targetMode == AimTargetMode::Cqb && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("CQB does not use the aim radius.");
             ImGui::TableNextColumn();
             renderChanged |= ImGui::Checkbox("Show skeleton", &config_.fuser.showSkeleton);
             renderChanged |= ImGui::Checkbox("Draw crosshair", &config_.fuser.drawCrosshair);
@@ -1138,38 +1178,12 @@ void MainWindow::RenderDevicesTab()
         }
 
         ImGui::BeginDisabled(!config_.aim.enabled);
-        if (ImGui::BeginTable("##AimTuningControls", 2, ImGuiTableFlags_SizingStretchProp))
-        {
-            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
-            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Aim radius");
-            ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderFloat("AimRadius", &config_.aim.radiusPixels, 10.0f, 600.0f, "%.0f px", 1.0f);
-            ImGui::BeginDisabled(config_.aim.autoFire && !config_.aim.autoAimAssist);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Aim strength");
-            ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderFloat("AimStrength", &config_.aim.strength, 0.01f, 1.0f, "%.2f", 0.01f);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Maximum step");
-            ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderInt("MaximumStep", &config_.aim.maxStepPixels, 1, 100, "%d px");
-            ImGui::EndDisabled();
-            ImGui::EndTable();
-        }
 
         ImGui::Spacing();
-        SectionTitle("Target selection", nullptr);
+        SectionTitle("Target selection", "Choose the player first, then the bone used on that player.");
         config_.aim.targetBoneIndex = (std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1);
         int targetMode = static_cast<int>(config_.aim.targetMode);
-        int autoClickMode = static_cast<int>(config_.aim.autoClickMode);
+        int boneTargetMode = static_cast<int>(config_.aim.boneTargetMode);
         if (ImGui::BeginTable("##AimTargetControls", 2, ImGuiTableFlags_SizingStretchProp))
         {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
@@ -1185,7 +1199,22 @@ void MainWindow::RenderDevicesTab()
                 config_.aim.targetMode = static_cast<AimTargetMode>(targetMode);
                 changed = true;
             }
-            if (config_.aim.targetMode == AimTargetMode::FixedBone)
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("FOV: closest target point inside the aim radius.\nCQB: nearest on-screen opponent to you.\nFOV + CQB: nearest opponent inside the aim radius.");
+
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Bone target");
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth((std::min)(280.0f, ImGui::GetContentRegionAvail().x));
+            if (ImGui::Combo("##BoneTargetMode", &boneTargetMode, kBoneTargetModeNames, IM_ARRAYSIZE(kBoneTargetModeNames)))
+            {
+                config_.aim.boneTargetMode = static_cast<BoneTargetMode>(boneTargetMode);
+                changed = true;
+            }
+
+            if (config_.aim.boneTargetMode == BoneTargetMode::FixedBone)
             {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -1195,7 +1224,7 @@ void MainWindow::RenderDevicesTab()
                 ImGui::SetNextItemWidth((std::min)(280.0f, ImGui::GetContentRegionAvail().x));
                 changed |= ImGui::Combo("##FixedTargetBone", &config_.aim.targetBoneIndex, kAimBoneNames, IM_ARRAYSIZE(kAimBoneNames));
             }
-            else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
+            else if (config_.aim.boneTargetMode == BoneTargetMode::WeightedZones)
             {
                 const auto zonePercentRow = [&](const char* label, const char* id, int& value, int& otherA, int& otherB)
                 {
@@ -1231,91 +1260,92 @@ void MainWindow::RenderDevicesTab()
                 ImGui::TableSetColumnIndex(1);
                 changed |= ImGui::Checkbox("Prefer the nearer zone", &config_.aim.zoneProximityBias);
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Adjusts the zone roll so a body zone nearer to the fireport reference is more likely.");
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Base chance");
-                ImGui::TableSetColumnIndex(1);
-                const int zoneTotal = config_.aim.headZonePercent + config_.aim.centerZonePercent + config_.aim.lowerZonePercent;
-                if (zoneTotal > 0)
-                    ImGui::TextDisabled("Head %.0f%% | Center %.0f%% | Lower %.0f%%",
-                                        100.0f * static_cast<float>(config_.aim.headZonePercent) / static_cast<float>(zoneTotal),
-                                        100.0f * static_cast<float>(config_.aim.centerZonePercent) / static_cast<float>(zoneTotal),
-                                        100.0f * static_cast<float>(config_.aim.lowerZonePercent) / static_cast<float>(zoneTotal));
-                else
-                    ImGui::TextDisabled("All zero: nearest available zone");
-                if (config_.aim.lowerZonePercent == 0)
-                    ImGui::TextDisabled("Legs and feet are excluded.");
+                    ImGui::SetTooltip("Makes a body zone nearer to the aim reference more likely.");
             }
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Draw aim FOV");
-            ImGui::TableSetColumnIndex(1);
-            changed |= ImGui::Checkbox("##DrawAimFov", &config_.aim.drawFov);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Auto Click");
-            ImGui::TableSetColumnIndex(1);
-            changed |= ImGui::Checkbox("##AutoClick", &config_.aim.autoFire);
-            ImGui::BeginDisabled(!config_.aim.autoFire);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Fire mode");
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(150.0f);
-            if (ImGui::Combo("##FireMode", &autoClickMode, kAutoClickModeNames, IM_ARRAYSIZE(kAutoClickModeNames)))
-            {
-                config_.aim.autoClickMode = static_cast<AutoClickMode>(autoClickMode);
-                changed = true;
-            }
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Aim Assist");
-            ImGui::TableSetColumnIndex(1);
-            changed |= ImGui::Checkbox("##AimAssist", &config_.aim.autoAimAssist);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Auto hold buffer");
-            ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderFloat("AutoHoldBuffer", &config_.aim.autoFireHoldBufferPixels, 0.0f, 40.0f, "+%.0f px", 1.0f);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Auto fire starts within 6 px, then stays held within 6 px plus this buffer.");
-            ImGui::EndDisabled();
             ImGui::EndTable();
         }
 
         ImGui::Spacing();
-        SectionTitle("Mouse calibration", nullptr);
-        const bool ferrumSelected = selectedType == SerialDeviceType::Ferrum;
-        float& calibrationX = ferrumSelected ? config_.device.ferrumMouseUnitsPerScreenPixelX : config_.device.makcuMouseUnitsPerScreenPixelX;
-        float& calibrationY = ferrumSelected ? config_.device.ferrumMouseUnitsPerScreenPixelY : config_.device.makcuMouseUnitsPerScreenPixelY;
-        if (ImGui::BeginTable("##MouseCalibrationControls", 2, ImGuiTableFlags_SizingStretchProp))
+        SectionTitle("Aim movement", nullptr);
+        if (ImGui::BeginTable("##AimTuningControls", 2, ImGuiTableFlags_SizingStretchProp))
+        {
+            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
+            ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
+            if (config_.aim.targetMode != AimTargetMode::Cqb)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Aim radius");
+                ImGui::TableSetColumnIndex(1);
+                changed |= CompactSliderFloat("AimRadius", &config_.aim.radiusPixels, 10.0f, 600.0f, "%.0f px", 1.0f);
+            }
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Aim strength");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderFloat("AimStrength", &config_.aim.strength, 0.01f, 1.0f, "%.2f", 0.01f);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Maximum step");
+            ImGui::TableSetColumnIndex(1);
+            changed |= CompactSliderInt("MaximumStep", &config_.aim.maxStepPixels, 1, 100, "%d px");
+            ImGui::EndTable();
+        }
+
+        ImGui::Spacing();
+        SectionTitle("Aim mode", nullptr);
+        int aimMode = static_cast<int>(config_.aim.mode);
+        int autoClickMode = static_cast<int>(config_.aim.autoClickMode);
+        if (ImGui::BeginTable("##AimModeControls", 2, ImGuiTableFlags_SizingStretchProp))
         {
             ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, 155.0f);
             ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("X units per pixel");
+            ImGui::TextUnformatted("Mode");
             ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderFloat("MouseCalibrationX", &calibrationX, 0.001f, 5.0f, "%.4f", 0.001f);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Y units per pixel");
-            ImGui::TableSetColumnIndex(1);
-            changed |= CompactSliderFloat("MouseCalibrationY", &calibrationY, 0.001f, 5.0f, "%.4f", 0.001f);
+            ImGui::SetNextItemWidth((std::min)(280.0f, ImGui::GetContentRegionAvail().x));
+            if (ImGui::Combo("##AimMode", &aimMode, kAimModeNames, IM_ARRAYSIZE(kAimModeNames)))
+            {
+                config_.aim.mode = static_cast<AimMode>(aimMode);
+                changed = true;
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Aim only: move onto the selected target.\nAim + Triggerbot: move and fire when aligned.\nTriggerbot only: fire when manually aligned without moving aim.");
+
+            if (config_.aim.mode != AimMode::AimOnly)
+            {
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted("Fire mode");
+                ImGui::TableSetColumnIndex(1);
+                ImGui::SetNextItemWidth(150.0f);
+                if (ImGui::Combo("##FireMode", &autoClickMode, kAutoClickModeNames, IM_ARRAYSIZE(kAutoClickModeNames)))
+                {
+                    config_.aim.autoClickMode = static_cast<AutoClickMode>(autoClickMode);
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Select weapons firemode used");
+
+                if (config_.aim.autoClickMode == AutoClickMode::Auto)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted("Release buffer");
+                    ImGui::TableSetColumnIndex(1);
+                    changed |= CompactSliderFloat("AutoHoldBuffer", &config_.aim.autoFireHoldBufferPixels, 0.0f, 40.0f, "+%.0f px", 1.0f);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Automatic fire starts within 6 px and releases outside 6 px plus this buffer.");
+                }
+            }
             ImGui::EndTable();
-        }
-        if (ImGui::Button("Reset calibration"))
-        {
-            calibrationX = calibrationY = 1.0f;
-            changed = true;
         }
         ImGui::EndDisabled();
 
@@ -1323,26 +1353,6 @@ void MainWindow::RenderDevicesTab()
         makcu.mouseUnitsPerScreenPixelY = config_.device.makcuMouseUnitsPerScreenPixelY;
         ferrum.mouseUnitsPerScreenPixelX = config_.device.ferrumMouseUnitsPerScreenPixelX;
         ferrum.mouseUnitsPerScreenPixelY = config_.device.ferrumMouseUnitsPerScreenPixelY;
-        const bool aimError = aim_.State() == AimState::MoveFailed || aim_.State() == AimState::AutoFireFailed || aim_.State() == AimState::DeviceDisconnected ||
-                              aim_.State() == AimState::CameraUnavailable || aim_.State() == AimState::FireportUnavailable || aim_.State() == AimState::DmaKeyboardUnavailable;
-        ImGui::TextDisabled("Status");
-        ImGui::SameLine();
-        StatusBadge(aim_.StateText(), aimError ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f) : ImVec4(0.62f, 0.62f, 0.62f, 1.0f));
-        ImGui::TextDisabled("Aim reference: %s", aim_.Fireport().AimReferenceReady() ? "fireport" : "screen centre fallback");
-        ImGui::TextDisabled("Fireport: %s | %s", aim_.Fireport().StateText(), aim_.Fireport().Path());
-        if (config_.aim.autoFire)
-            ImGui::TextDisabled(
-                "Auto Click: %s | %s | assist: %s | distance %.1f px | hold buffer +%.0f px | actions %llu", AutoClickModeName(config_.aim.autoClickMode),
-                aim_.AutoHolding() ? "holding" : (aim_.ManualFireHeld() ? "manual hold" : (aim_.AutoPressedThisTick() ? "clicked" : (aim_.AutoAligned() ? "aligned" : "waiting"))),
-                config_.aim.autoAimAssist ? "on" : "off", aim_.LastTargetDistancePixels(), config_.aim.autoFireHoldBufferPixels,
-                static_cast<unsigned long long>(aim_.AutoHoldCount()));
-        ImGui::TextDisabled("Input: %s | key: %s", memory_.KeyboardReady() ? "DMA" : "DMA unavailable", aim_.ActivationHeld() ? "held" : "up");
-        if (aim_.LastTarget())
-        {
-            const int bone = aim_.LastBoneIndex();
-            ImGui::TextDisabled("Active target: 0x%llX | %s", static_cast<unsigned long long>(aim_.LastTarget()),
-                                bone >= 0 && bone < IM_ARRAYSIZE(kAimBoneNames) ? kAimBoneNames[bone] : "unknown bone");
-        }
         if (changed)
             SaveConfig();
     }
@@ -1385,20 +1395,22 @@ void MainWindow::RenderDevicesTab()
         SectionTitle("Aim state", nullptr);
         ImGui::Text("Enabled: %s", config_.aim.enabled ? "Yes" : "No");
         ImGui::Text("Aim reference: %s", aim_.Fireport().AimReferenceReady() ? "Fireport" : "Screen centre fallback");
-        ImGui::Text("Draw aim FOV: %s", config_.aim.drawFov ? "Yes" : "No");
+        ImGui::Text("Draw FOV: %s", config_.aim.drawFov ? "Yes" : "No");
         ImGui::Text("Draw fireport: %s", config_.fuser.drawFireport ? "Yes" : "No");
         ImGui::Text("Draw crosshair: %s", config_.fuser.drawCrosshair ? "Yes" : "No");
-        ImGui::Text("Auto Click: %s%s | assist: %s | aligned: %s | holding: %s | actions: %llu", config_.aim.autoFire ? "Yes, " : "No",
-                    config_.aim.autoFire ? AutoClickModeName(config_.aim.autoClickMode) : "", config_.aim.autoAimAssist ? "Yes" : "No", aim_.AutoAligned() ? "Yes" : "No",
-                    aim_.AutoHolding() ? "Yes" : "No", static_cast<unsigned long long>(aim_.AutoHoldCount()));
+        ImGui::Text("Aim mode: %s", AimModeName(config_.aim.mode));
+        if (config_.aim.mode != AimMode::AimOnly)
+            ImGui::Text("Triggerbot: %s | aligned: %s | holding: %s | actions: %llu", AutoClickModeName(config_.aim.autoClickMode), aim_.AutoAligned() ? "Yes" : "No",
+                        aim_.AutoHolding() ? "Yes" : "No", static_cast<unsigned long long>(aim_.AutoHoldCount()));
         ImGui::Text("Activation: %s", VirtualKeyName(config_.aim.activationKey).c_str());
-        if (config_.aim.targetMode == AimTargetMode::FixedBone)
-            ImGui::Text("Target mode: Fixed bone (%s)", kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
-        else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
-            ImGui::Text("Target mode: Weighted zones (H %d / C %d / L %d)%s", config_.aim.headZonePercent, config_.aim.centerZonePercent, config_.aim.lowerZonePercent,
+        ImGui::Text("Target mode: %s", AimTargetModeName(config_.aim.targetMode));
+        if (config_.aim.boneTargetMode == BoneTargetMode::FixedBone)
+            ImGui::Text("Bone target: Fixed bone (%s)", kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
+        else if (config_.aim.boneTargetMode == BoneTargetMode::WeightedZones)
+            ImGui::Text("Bone target: Weighted zones (H %d / C %d / L %d)%s", config_.aim.headZonePercent, config_.aim.centerZonePercent, config_.aim.lowerZonePercent,
                         config_.aim.zoneProximityBias ? " + closeness bias" : "");
         else
-            ImGui::Text("Target mode: Closest bone");
+            ImGui::Text("Bone target: Closest bone");
         ImGui::Text("Camera: %s", camera_.Ready() ? "Ready" : "Unavailable");
         ImGui::Text("DMA keyboard: %s", memory_.KeyboardStatus().c_str());
         ImGui::Text("DMA key-state address: 0x%llX", static_cast<unsigned long long>(memory_.KeyboardAddress()));
@@ -1507,8 +1519,7 @@ void MainWindow::RenderDebugTab()
     ImGui::Text("Origin: %.3f, %.3f, %.3f | forward: %.3f, %.3f, %.3f", fireportOrigin.x, fireportOrigin.y, fireportOrigin.z, fireportForward.x, fireportForward.y,
                 fireportForward.z);
     ImGui::Text("Screen reference: %.1f, %.1f", fireportReference.x, fireportReference.y);
-    ImGui::Text("Auto Click: %s%s | assist: %s | aligned: %s | holding: %s | target distance: %.2f px | actions: %llu", config_.aim.autoFire ? "Enabled, " : "Disabled",
-                config_.aim.autoFire ? AutoClickModeName(config_.aim.autoClickMode) : "", config_.aim.autoAimAssist ? "Enabled" : "Disabled", aim_.AutoAligned() ? "Yes" : "No",
+    ImGui::Text("Aim mode: %s | aligned: %s | holding: %s | target distance: %.2f px | actions: %llu", AimModeName(config_.aim.mode), aim_.AutoAligned() ? "Yes" : "No",
                 aim_.AutoHolding() ? "Yes" : "No", aim_.LastTargetDistancePixels(), static_cast<unsigned long long>(aim_.AutoHoldCount()));
     ImGui::Text("Offsets: Player hands 0x%X | PWA 0x%X | bones 0x%X", ArenaOffsets::Player::HandsController, ArenaOffsets::Player::ProceduralWeaponAnimation,
                 ArenaOffsets::Player::PlayerBones);
@@ -1694,7 +1705,7 @@ void MainWindow::RenderFuserOutput()
                 aimPoint = aim_.Fireport().AimReference();
             const ImVec2 aimScreen(origin.x + aimPoint.x * scaleX, origin.y + aimPoint.y * scaleY);
 
-            if (config_.aim.enabled && config_.aim.drawFov)
+            if (config_.aim.enabled && config_.aim.drawFov && config_.aim.targetMode != AimTargetMode::Cqb)
                 draw->AddCircle(aimScreen, config_.aim.radiusPixels * overlayScale, IM_COL32(245, 65, 72, 210), 96, 1.5f);
 
             if (config_.fuser.drawFireport && aim_.Fireport().AimReferenceReady())
@@ -1725,20 +1736,20 @@ void MainWindow::RenderFuserOutput()
             if (config_.aim.enabled)
             {
                 char targetMode[96]{};
-                if (config_.aim.targetMode == AimTargetMode::FixedBone)
+                if (config_.aim.boneTargetMode == BoneTargetMode::FixedBone)
                     std::snprintf(targetMode, sizeof(targetMode), "Fixed: %s",
                                   kAimBoneNames[(std::clamp)(config_.aim.targetBoneIndex, 0, IM_ARRAYSIZE(kAimBoneNames) - 1)]);
-                else if (config_.aim.targetMode == AimTargetMode::WeightedZones)
+                else if (config_.aim.boneTargetMode == BoneTargetMode::WeightedZones)
                     std::snprintf(targetMode, sizeof(targetMode), "Zones H%d/C%d/L%d%s", config_.aim.headZonePercent, config_.aim.centerZonePercent,
                                   config_.aim.lowerZonePercent, config_.aim.zoneProximityBias ? " +near" : "");
                 else
-                    std::snprintf(targetMode, sizeof(targetMode), "%s", AimTargetModeName(config_.aim.targetMode));
+                    std::snprintf(targetMode, sizeof(targetMode), "Closest bone");
                 char settings[192]{};
-                if (config_.aim.autoFire)
-                    std::snprintf(settings, sizeof(settings), "FOV %.0f px | %s | Auto Fire %s, Assist %s", config_.aim.radiusPixels, targetMode,
-                                  AutoClickModeName(config_.aim.autoClickMode), config_.aim.autoAimAssist ? "On" : "Off");
+                if (config_.aim.mode != AimMode::AimOnly)
+                    std::snprintf(settings, sizeof(settings), "%s | %s | %s, %s fire", AimTargetModeName(config_.aim.targetMode), targetMode, AimModeName(config_.aim.mode),
+                                  AutoClickModeName(config_.aim.autoClickMode));
                 else
-                    std::snprintf(settings, sizeof(settings), "FOV %.0f px | %s | Auto Fire Off", config_.aim.radiusPixels, targetMode);
+                    std::snprintf(settings, sizeof(settings), "%s | %s | %s", AimTargetModeName(config_.aim.targetMode), targetMode, AimModeName(config_.aim.mode));
                 const ImVec2 settingsSize = ImGui::CalcTextSize(settings);
                 const ImVec2 settingsPos(origin.x + (size.x - settingsSize.x) * 0.5f, origin.y + 10.0f);
                 draw->AddRectFilled(ImVec2(settingsPos.x - 8.0f, settingsPos.y - 4.0f), ImVec2(settingsPos.x + settingsSize.x + 8.0f, settingsPos.y + settingsSize.y + 4.0f),

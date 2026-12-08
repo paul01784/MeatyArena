@@ -29,7 +29,9 @@ void PlayerService::SetSource(IPlayerSource* source)
 
 void PlayerService::Tick(int intervalMs)
 {
-    intervalMs_ = (std::clamp)(intervalMs, 8, 5000);
+    const int clampedInterval = (std::clamp)(intervalMs, 8, 5000);
+    if (intervalMs_.exchange(clampedInterval) != clampedInterval)
+        ++intervalRevision_;
 }
 
 void PlayerService::Stop()
@@ -60,6 +62,8 @@ void PlayerService::Worker()
     while (!stop_)
     {
         const auto began = std::chrono::steady_clock::now();
+        const auto sampleInterval = std::chrono::milliseconds(intervalMs_.load());
+        const auto sampleIntervalRevision = intervalRevision_.load();
         std::vector<PlayerSnapshot> nextPlayers;
         std::string error;
         if (source_->ReadPlayers(nextPlayers, error))
@@ -83,16 +87,13 @@ void PlayerService::Worker()
                                       lastError_ == "Connect PCLeech first.";
             if (clearPlayers)
                 players_.clear();
-            else
-                for (auto& player : players_)
-                    player.active = false;
             ++failedSamples_;
         }
         const auto finished = std::chrono::steady_clock::now();
         lastPollMs_ = std::chrono::duration<float, std::milli>(finished - began).count();
 
-        const auto deadline = began + std::chrono::milliseconds(intervalMs_.load());
-        if (finished < deadline)
+        const auto deadline = began + sampleInterval;
+        if (finished < deadline && intervalRevision_.load() == sampleIntervalRevision)
             std::this_thread::sleep_until(deadline);
     }
 }

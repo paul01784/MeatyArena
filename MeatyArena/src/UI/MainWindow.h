@@ -77,6 +77,7 @@ private:
     ReadOnlyAim aim_;
     std::string cameraError_;
     std::chrono::steady_clock::time_point nextCameraPoll_{};
+    std::chrono::steady_clock::time_point localPlayerInvalidSince_{};
     std::uint64_t lastLocalPlayerAddress_ = 0;
     std::uint64_t lastLocalPwaAddress_ = 0;
     std::uint64_t lastLocalHandsAddress_ = 0;
