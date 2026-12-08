@@ -83,7 +83,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <GenerateDebugInformation>false</GenerateDebugInformation>
       <AdditionalLibraryDirectories>third_party\memprocfs\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>d3d9.lib;Advapi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
@@ -154,14 +154,43 @@
     <ClInclude Include="src\UI\Theme.h" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="third_party\memprocfs\bin\dbghelp.dll"><TargetPath>dbghelp.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\FTD3XX.dll"><TargetPath>FTD3XX.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\leechcore.dll"><TargetPath>leechcore.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\leechcore_driver.dll"><TargetPath>leechcore_driver.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\symsrv.dll"><TargetPath>symsrv.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\tinylz4.dll"><TargetPath>tinylz4.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\vcruntime140.dll"><TargetPath>vcruntime140.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
-    <None Include="third_party\memprocfs\bin\vmm.dll"><TargetPath>vmm.dll</TargetPath><CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory></None>
+    <None Include="configs\meatyarena.json" />
+    <None Include="runtime\arena-offsets.json">
+      <TargetPath>configs\arena-offsets.json</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\dbghelp.dll">
+      <TargetPath>dbghelp.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\FTD3XX.dll">
+      <TargetPath>FTD3XX.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\leechcore.dll">
+      <TargetPath>leechcore.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\leechcore_driver.dll">
+      <TargetPath>leechcore_driver.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\symsrv.dll">
+      <TargetPath>symsrv.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\tinylz4.dll">
+      <TargetPath>tinylz4.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\vcruntime140.dll">
+      <TargetPath>vcruntime140.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="third_party\memprocfs\bin\vmm.dll">
+      <TargetPath>vmm.dll</TargetPath>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="fonts\fa-solid-900.otf">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
